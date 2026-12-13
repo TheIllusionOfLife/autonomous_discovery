@@ -108,3 +108,22 @@ def test_fourth_attempt_solves_archived_field_goal(project: Path) -> None:
     verifier = LeanVerifier(runner=LeanRunner(project_dir=project), require_sandbox=False)
     result = verifier.verify(attempts[3].statement, attempts[3].proof_script)
     assert result.success, result.stderr
+
+
+def test_synthesized_certificates(project: Path, tmp_path: Path) -> None:
+    from autonomous_discovery.proof_engine.rank_synthesis import Sample, Target, synthesize
+    from autonomous_discovery.rank_experiment import certify, training_rows
+
+    rows = training_rows()
+    laws = {target: synthesize(rows, target).expression for target in Target}
+    proofs = certify(laws, project, tmp_path)
+    assert set(proofs) == set(Target)
+    certificate = (tmp_path / "Ranks.lean").read_text()
+    assert "sorry" not in certificate
+    assert "first\n" not in certificate
+    # One zero sample admits a spurious conjecture. Lean must reject it.
+    spurious = synthesize([Sample(0, 0, 0)], Target.RANK).expression
+    bad = tmp_path / "bad"
+    with pytest.raises(RuntimeError, match="Lean"):
+        certify({Target.RANK: spurious}, project, bad)
+    assert not (bad / "Ranks.lean").exists()
