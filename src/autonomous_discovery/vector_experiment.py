@@ -1,6 +1,7 @@
 """Run the vector product experiment with optional local model proposals."""
 
 import argparse
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import asdict
@@ -97,6 +98,28 @@ def score(rows: Iterable[Observation], rules: dict[str, Hypothesis]) -> dict:
     return {"total": total, "unequal": unequal, "errors": errors, "deficit_errors": deficit_errors}
 
 
+def read_replay(path: Path) -> tuple[str, list[Hypothesis]]:
+    """Read proposals only. Ignore saved verdicts and compute them afresh."""
+    try:
+        model = json.loads(path.read_text())["model"]
+        name, trace = model["name"], model["trace"]
+        if not isinstance(name, str) or not name or not isinstance(trace, list):
+            raise ValueError("Invalid replay metadata")
+        if not 2 <= len(trace) <= 6 or parse_proposal(trace[0]["rule"]) != INITIAL:
+            raise ValueError("Expected the baseline followed by one to five proposals")
+        return name, [parse_proposal(t["rule"]) for t in trace[1:]]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Invalid replay report") from exc
+
+
+def save_report(directory: Path, report: dict) -> Path:
+    data = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode()
+    path = directory / f"experiment-{hashlib.sha256(data).hexdigest()[:20]}.json"
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
@@ -112,20 +135,12 @@ def main() -> None:
     report = {"search": asdict(search)}
     rules = {"scalar": INITIAL, "search": winner}
     output = ProjectConfig().data_processed_dir / "vector"
-    output.mkdir(parents=True, exist_ok=True)
     if args.model or args.replay:
-        saved = json.loads(args.replay.read_text())["model"] if args.replay else None
-        name = saved["name"] if saved else args.model
-        config = LLMConfig(ollama_base_url=f"http://127.0.0.1:{args.port}", model_name=name)
+        name, saved = read_replay(args.replay) if args.replay else (args.model, [])
         model = Result([search.trace[0]])
-        for index in range(1, 6):
-            if saved and index >= len(saved["trace"]):
-                break
-            rule = (
-                parse_proposal(saved["trace"][index]["rule"])
-                if saved
-                else propose(config, model.trace)
-            )
+        config = LLMConfig(ollama_base_url=f"http://127.0.0.1:{args.port}", model_name=name)
+        candidates = saved if args.replay else (propose(config, model.trace) for _ in range(5))
+        for rule in candidates:
             trial = Trial(rule, next((r for r in train if rule.predict(r) != r.equal), None))
             model.trace.append(trial)
             print(trial, flush=True)
@@ -152,11 +167,7 @@ def main() -> None:
         result = score(examples(p, width, count, max_size=cap), rules)
         report["held_out"][key] = result
         print(key, result, flush=True)
-    path = output / (
-        "replay.json" if args.replay else "model.json" if args.model else "symbolic.json"
-    )
-    path.write_text(json.dumps(report, indent=2) + "\n")
-    print(path)
+    print(save_report(output, report))
 
 
 if __name__ == "__main__":
