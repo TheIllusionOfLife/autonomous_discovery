@@ -116,8 +116,17 @@ def certify(laws: dict[Target, Expression], project: Path, output: Path) -> dict
         proofs[target] = proof
         source += _theorem(target, expr, proof)
     source += "\nend Synthesized\n"
+    names = [f"Synthesized.generated{t.name}" for t in laws]
+    verify_source(source, names, project, output, "Ranks.lean")
+    return proofs
+
+
+def verify_source(
+    source: str, names: list[str], project: Path, output: Path, filename: str
+) -> None:
+    """Check the actual theorem names and axioms before saving a certificate."""
     with TemporaryDirectory() as temp:
-        candidate = Path(temp) / "Ranks.lean"
+        candidate = Path(temp) / filename
         candidate.write_text(source)
         result = subprocess.run(
             ["lake", "env", "lean", "-DwarningAsError=true", str(candidate)],
@@ -128,12 +137,11 @@ def certify(laws: dict[Target, Expression], project: Path, output: Path) -> dict
     if (
         result.returncode
         or "sorryAx" in result.stdout
-        or not all(f"'Synthesized.generated{t.name}'" in result.stdout for t in laws)
+        or not all(f"'{name}'" in result.stdout for name in names)
     ):
         raise RuntimeError(f"Lean certificate failed: {result.stdout}{result.stderr}")
     output.mkdir(parents=True, exist_ok=True)
-    (output / "Ranks.lean").write_text(source)
-    return proofs
+    (output / filename).write_text(source)
 
 
 def main() -> None:
