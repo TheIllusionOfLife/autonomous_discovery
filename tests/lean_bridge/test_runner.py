@@ -126,3 +126,11 @@ class TestLeanRunnerIntegration:
         result = runner.run_command(["lean", "--version"])
         assert result.success is True
         assert "leanprover" in result.stdout.lower() or "lean" in result.stdout.lower()
+
+
+def test_availability_uses_same_toolchain_directory_as_verification(tmp_path) -> None:
+    runner = LeanRunner(project_dir=tmp_path)
+    with patch("autonomous_discovery.lean_bridge.runner.subprocess.run") as run:
+        run.return_value.returncode = 0
+        assert runner.check_lean_available()
+        assert run.call_args.kwargs["cwd"] == str(tmp_path)
