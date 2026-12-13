@@ -300,6 +300,55 @@ theorem pairSpanClass (a b : K) (s : Set W) :
     rw [← add_smul] at hx'
     simpa only [inv_smul_smul₀ h] using (pairSpan K a b s).smul_mem (a + b)⁻¹ hx'
 
+/-- Two scalar sets suffice to test whether a feature always gives the difference span. -/
+theorem pairSpanUniversal (a b : K) :
+    (∀ s : Set K, pairSpan K a b s = differences K s) ↔ a + b = 0 ∧ a ≠ 0 := by
+  constructor
+  · intro h
+    have sum : a + b = 0 := by
+      by_contra ne
+      have eq := h {1}
+      rw [pairSpanClass, if_neg ne] at eq
+      have hz : differences K ({1} : Set K) = ⊥ := by
+        apply bot_unique
+        apply Submodule.span_le.mpr
+        rintro _ ⟨x, hx, y, hy, rfl⟩
+        simp only [Set.mem_singleton_iff] at hx hy
+        apply (Submodule.mem_bot K).mpr
+        exact sub_eq_zero.mpr (hx.trans hy.symm)
+      have mem : (1 : K) ∈ Submodule.span K ({1} : Set K) :=
+        Submodule.mem_span_singleton_self _
+      rw [eq, hz] at mem
+      exact one_ne_zero ((Submodule.mem_bot K).mp mem)
+    refine ⟨sum, ?_⟩
+    intro ha
+    have eq := h Set.univ
+    rw [pairSpanClass, if_pos sum, if_pos ha] at eq
+    have mem : (1 : K) - 0 ∈ differences K (Set.univ : Set K) :=
+      Submodule.subset_span ⟨_, trivial, _, trivial, rfl⟩
+    rw [← eq] at mem
+    exact one_ne_zero ((sub_zero (1 : K)).symm.trans ((Submodule.mem_bot K).mp mem))
+  · rintro ⟨sum, ha⟩ s
+    rw [pairSpanClass, if_pos sum, if_neg ha]
+
+/-- No integer coefficients beyond the two signed differences work over all fields. -/
+theorem universalIntegerPair (u v : ℤ) :
+    (∀ (F : Type) [Field F] (s : Set F), pairSpan F (u : F) (v : F) s = differences F s) ↔
+      (u = 1 ∧ v = -1) ∨ (u = -1 ∧ v = 1) := by
+  constructor
+  · intro h
+    have sum : u + v = 0 := by
+      exact_mod_cast ((pairSpanUniversal ℚ _ _).mp (h ℚ)).1
+    have unit : u.natAbs = 1 := by
+      by_contra ne
+      obtain ⟨p, hp, dvd⟩ := Nat.exists_prime_and_dvd ne
+      letI : Fact p.Prime := ⟨hp⟩
+      apply ((pairSpanUniversal (ZMod p) _ _).mp (h (ZMod p))).2
+      exact (ZMod.intCast_zmod_eq_zero_iff_dvd u p).mpr (Int.natCast_dvd.mpr dvd)
+    omega
+  · rintro (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) F inst <;>
+      apply (pairSpanUniversal F _ _).mpr <;> norm_num
+
 /-- A nonempty set adds at most one direction to the span of its differences. -/
 private theorem rankAtPoint [FiniteDimensional K W] (s : Set W) (v : W) (hv : v ∈ s) :
     finrank K (Submodule.span K s) =
