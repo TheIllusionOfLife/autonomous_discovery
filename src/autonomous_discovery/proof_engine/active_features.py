@@ -128,6 +128,33 @@ def design(primes: Iterable[int] = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31)) -> 
     return [Probe(p, pair) for p, pair in product(primes, pairs)]
 
 
+def generated_design(models: Models) -> list[Probe]:
+    """Choose characteristics from coefficients using the proved pairSpanClass.
+
+    Except at divisors of a nonzero a+b (or a when a+b is zero), each
+    transformation is always in its generic case. Add one generic prime too.
+    """
+    if not models:
+        return []
+    primes: set[int] = set()
+    for a, b in models:
+        n = abs(a + b) or abs(a)
+        divisor = 2
+        while divisor * divisor <= n:
+            if n % divisor == 0:
+                primes.add(divisor)
+                while n % divisor == 0:
+                    n //= divisor
+            divisor += 1
+        if n > 1:
+            primes.add(n)
+    # The first integer > 1 with no factor in primes must itself be prime.
+    fresh = 2
+    while any(fresh % p == 0 for p in primes):
+        fresh += 1
+    return design(sorted(primes | {fresh}))
+
+
 def choose(models: Models, pool: list[Probe]) -> Probe | None:
     """Minimize the largest surviving vote group, without querying the oracle."""
     best = None

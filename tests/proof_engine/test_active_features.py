@@ -10,8 +10,11 @@ from autonomous_discovery.proof_engine.active_features import (
     choose,
     design,
     fit,
+    generated_design,
+    plan,
     query,
     run,
+    transfer,
 )
 
 FIXED = ((1,),)
@@ -75,8 +78,6 @@ def test_every_elimination_has_a_replayable_disagreement() -> None:
 
 
 def test_frozen_feature_transfers_to_augmented_rows() -> None:
-    from autonomous_discovery.proof_engine.active_features import transfer
-
     law = transfer(DIFF)
     assert law.lean() in {"(1 + b)", "(b + 1)"}
     for factors in [(FIXED,) * 3, (MOVING,) * 3, (FIXED, MOVING)]:
@@ -88,8 +89,6 @@ def test_frozen_feature_transfers_to_augmented_rows() -> None:
 
 
 def test_minimax_design_preserves_indistinguishable_forms() -> None:
-    from autonomous_discovery.proof_engine.active_features import plan
-
     models = fit(candidates(30))
     small = design((2, 3, 5))
     result = plan(models, small)
@@ -107,8 +106,6 @@ def test_minimax_design_preserves_indistinguishable_forms() -> None:
 
 
 def test_minimax_matches_exhaustive_binary_tree() -> None:
-    from autonomous_discovery.proof_engine.active_features import plan
-
     models = fit(candidates(10))
     probes = design((3, 5, 7))
     signatures = {tuple(q.predict(f, expr) for q in probes) for f, expr in models.items()}
@@ -127,7 +124,6 @@ def test_minimax_matches_exhaustive_binary_tree() -> None:
 
 def test_evaluation_uses_unseen_primes_and_detects_wrong_feature() -> None:
     from autonomous_discovery.active_experiment import evaluate
-    from autonomous_discovery.proof_engine.active_features import transfer
 
     rank = fit(candidates(2))[DIFF]
     scores = evaluate(DIFF, rank, transfer(DIFF), [(37, 1, 2, 1), (3, 2, 3, 1)])
@@ -140,8 +136,6 @@ def test_evaluation_uses_unseen_primes_and_detects_wrong_feature() -> None:
 
 def test_generate_experiment_outside_entire_original_panel() -> None:
     from math import prod
-
-    from autonomous_discovery.proof_engine.active_features import generated_design
 
     original = design()
     alias = (prod({q.p for q in original}) - 1, 1)
@@ -160,8 +154,6 @@ def test_generate_experiment_outside_entire_original_panel() -> None:
 
 
 def test_characteristic_panel_recovers_all_response_classes() -> None:
-    from autonomous_discovery.proof_engine.active_features import generated_design
-
     models = fit(candidates(30))
     proposed = generated_design(models)
     assert {q.p for q in proposed} == {2, 3, 5, 7, 11, 13, 17}

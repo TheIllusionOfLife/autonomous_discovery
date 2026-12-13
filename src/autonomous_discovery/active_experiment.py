@@ -3,6 +3,7 @@
 import json
 from dataclasses import asdict
 from hashlib import sha256
+from math import prod
 from pathlib import Path
 from random import Random
 from statistics import median
@@ -13,6 +14,7 @@ from autonomous_discovery.proof_engine.active_features import (
     candidates,
     design,
     fit,
+    generated_design,
     panel,
     plan,
     query,
@@ -75,7 +77,15 @@ end DiscoveryPilot
     )
     names = [
         f"DiscoveryPilot.{name}"
-        for name in ("pairSpanClass", "liftedProduct", "activeFeature", "activeRank", "activeLift")
+        for name in (
+            "pairSpanClass",
+            "pairSpanUniversal",
+            "universalIntegerPair",
+            "liftedProduct",
+            "activeFeature",
+            "activeRank",
+            "activeLift",
+        )
     ]
     source += "".join(f"#print axioms {name}\n" for name in names)
     verify_source(source, names, project, output, "Active.lean")
@@ -112,7 +122,10 @@ def main() -> None:
     forms = candidates(30)
     models = fit(forms)
     pool = design()
-    planned = plan(models, pool)
+    generated = generated_design(models)
+    planned = plan(models, generated)
+    if planned != plan(models, pool):
+        raise RuntimeError("Coefficient-derived and reference panels disagree")
     limited = run(models, design((2, 3, 5)))
     greedy = run(models, pool)
     ordered = run(models, pool, active=False)
@@ -130,6 +143,7 @@ def main() -> None:
         raise RuntimeError("Designs disagree")
     rank = models[winner]
     lifted = transfer(winner)
+    rival = max(f for f in limited.remaining if f != winner)
     scores = evaluate(
         winner,
         rank,
@@ -142,14 +156,22 @@ def main() -> None:
     )
     if any(row["rank_errors"] or row["lift_errors"] for row in scores):
         raise RuntimeError(f"Validation failed: {scores}")
-    # Pick a rival by its observed behavior on the limited panel, before scoring.
-    rival = max(f for f in limited.remaining if f != winner)
+    # Post-evaluation stress test: hide a second candidate in every original field.
+    alias = (prod({q.p for q in pool}) - 1, 1)
+    challenge = fit([winner, alias])
+    fixed = plan(challenge, pool)
+    expanded = plan(challenge, generated_design(challenge))
+    if len(fixed.path.remaining) != 2 or expanded.path.remaining != [winner]:
+        raise RuntimeError("Expected a hidden alias resolved by a new field")
     report = {
         "leaf_budget": 30,
         "generated": len(forms),
         "binary_survivors": len(models),
         "binary_laws": sorted({expr.lean() for expr in models.values()}),
-        "probe_count": len(pool),
+        "reference_probes": len(pool),
+        "generated_fields": sorted({q.p for q in generated}),
+        "generated_probes": len(generated),
+        "post_eval_stress": {"fixed": asdict(fixed), "expanded": asdict(expanded)},
         "limited": asdict(limited),
         "planned": asdict(planned),
         "greedy": asdict(greedy),
@@ -174,6 +196,7 @@ def main() -> None:
         f"on 2,3,5 -> {winner} on full panel"
     )
     print(f"Rank {rank.lean()}, lift {lifted.lean()}")
+    print(f"Out-of-budget alias {alias} resolved at p={expanded.path.steps[0].probe.p}")
     print(
         f"Ordered {len(ordered.steps)}, median shuffled {median(random_costs)}, "
         f"greedy {len(greedy.steps)}, planned {len(planned.path.steps)} "
