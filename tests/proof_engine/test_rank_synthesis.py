@@ -37,3 +37,28 @@ def test_inconsistent_data_and_exhausted_budget_fail_closed() -> None:
         synthesize([Sample(2, 0, 1), Sample(2, 0, 2)], Target.RANK)
     with pytest.raises(LookupError):
         synthesize([Sample(4, 2, 3)], Target.RANK, max_nodes=1)
+
+
+def test_select_feature_requires_changing_characteristic() -> None:
+    from itertools import chain
+
+    from autonomous_discovery.proof_engine.rank_synthesis import select_feature
+
+    binary = list(chain(examples(2, 2, 1), examples(2, 2, 2)))
+    partial = select_feature(binary)
+    assert set(partial.survivors) == {"sum_rank", "difference_rank"}
+    full = select_feature(chain(binary, examples(3, 2, 2, max_size=3)))
+    assert full.survivors == ["difference_rank"]
+    assert full.examined > len(binary)
+    for conflict in full.eliminated.values():
+        assert conflict.left_rank != conflict.right_rank
+    assert full.eliminated["sum_rank"].p == 3
+
+
+def test_expression_parser_cannot_embed_lean_directives() -> None:
+    from autonomous_discovery.proof_engine.rank_synthesis import Expression
+
+    with pytest.raises(ValueError):
+        Expression("a; sorry")
+    with pytest.raises(ValueError):
+        Expression("min", (Expression("a"),))
