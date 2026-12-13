@@ -141,3 +141,22 @@ def test_lean_rejection_expands_the_experiment() -> None:
         assert history[-1].proof is not None
         assert history[0].expression != history[-1].expression
         assert history[1].witness is not None
+
+
+def test_generated_feature_and_lifted_rank(project: Path, tmp_path: Path) -> None:
+    from autonomous_discovery.active_experiment import certify_active
+    from autonomous_discovery.proof_engine.active_features import candidates, fit, transfer
+
+    models = fit(candidates(2))
+    rank = models[(1, -1)]
+    lifted = transfer((1, -1))
+    certify_active((1, -1), rank, lifted, project, tmp_path)
+    certificate = (tmp_path / "Active.lean").read_text()
+    for name in ("pairSpanClass", "liftedProduct", "activeRank", "activeLift"):
+        assert f"#print axioms DiscoveryPilot.{name}" in certificate
+    assert "sorry" not in certificate
+    bad = tmp_path / "bad"
+    # The sum has exactly the same training predictions over F2.
+    with pytest.raises(RuntimeError, match="Lean"):
+        certify_active((1, 1), rank, lifted, project, bad)
+    assert not (bad / "Active.lean").exists()
