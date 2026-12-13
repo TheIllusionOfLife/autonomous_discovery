@@ -109,3 +109,31 @@ def test_held_out_scoring_distinguishes_baseline_from_repair() -> None:
     assert results["total"] == 3375
     assert results["errors"]["prior"] > 0
     assert results["errors"]["found"] == 0
+
+
+def test_hybrid_resumes_after_duplicate_rejected_proposals() -> None:
+    from autonomous_discovery.vector_experiment import INITIAL
+
+    training = list(examples(3, 2, 2, max_size=3))
+    proposal = Hypothesis("rank", "eq", "size", 1)
+    run = discover(training, INITIAL, proposals=[proposal, proposal])
+    assert run.winner
+    assert sum(t.rule == proposal for t in run.trace) == 1
+    for i, trial in enumerate(run.trace):
+        for old in run.trace[:i]:
+            witness = old.counterexample
+            assert witness and trial.rule.predict(witness) == witness.equal
+
+
+def test_extrapolate_deficit_to_four_factors() -> None:
+    from autonomous_discovery.vector_experiment import INITIAL
+
+    training = list(examples(3, 2, 2, max_size=3))
+    winner = discover(training, INITIAL).winner
+    assert winner
+    fixed = ((1, 0), (0, 1))
+    row = measure(2, (fixed,) * 4)
+    assert row.deficit == 3
+    assert winner.predict_deficit(row) == row.deficit
+    for other in examples(2, 1, 4):
+        assert winner.predict_deficit(other) == other.deficit
