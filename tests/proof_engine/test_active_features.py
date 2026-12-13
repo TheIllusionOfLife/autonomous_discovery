@@ -159,3 +159,17 @@ def test_characteristic_panel_recovers_all_response_classes() -> None:
     assert {q.p for q in proposed} == {2, 3, 5, 7, 11, 13, 17}
     assert plan(models, proposed) == plan(models, design())
     assert not generated_design({})
+
+
+def test_informative_baseline_skips_only_unanimous_votes() -> None:
+    from random import Random
+
+    models = fit(candidates(30))
+    probes = design()
+    for order in (probes, Random(42).sample(probes, len(probes))):
+        full = run(models, order, active=False)
+        reduced = run(models, order, active=False, skip_unanimous=True)
+        expected = [step for step in full.steps if step.eliminated]
+        assert reduced.steps == expected
+        assert reduced.remaining == full.remaining
+        assert len(reduced.steps) < len(full.steps)
