@@ -84,3 +84,28 @@ def test_refinement_fails_closed_on_unknown_or_contradictory_data() -> None:
     with pytest.raises(ValueError):
         discover([], initial)
     assert discover([row, replace(row, equal=True)], initial).winner is None
+
+
+def test_proposal_feedback_contains_only_rejected_trials() -> None:
+    from autonomous_discovery.vector_experiment import INITIAL, feedback
+
+    result = discover(list(examples(3, 2, 2, max_size=3)), INITIAL)
+    assert result.winner is not None
+    prompt = feedback(result.trace[:1])
+    assert "fixed" in prompt and "false" in prompt
+    assert "difference_rank" in prompt
+    assert str(result.winner) not in prompt
+    with pytest.raises(ValueError):
+        feedback(result.trace)
+
+
+def test_held_out_scoring_distinguishes_baseline_from_repair() -> None:
+    from autonomous_discovery.vector_experiment import INITIAL, score
+
+    rows = list(examples(3, 2, 2, max_size=3))
+    winner = discover(rows, INITIAL).winner
+    assert winner
+    results = score(examples(2, 2, 3), {"prior": INITIAL, "found": winner})
+    assert results["total"] == 3375
+    assert results["errors"]["prior"] > 0
+    assert results["errors"]["found"] == 0
