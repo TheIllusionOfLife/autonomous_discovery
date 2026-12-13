@@ -136,3 +136,34 @@ def test_evaluation_uses_unseen_primes_and_detects_wrong_feature() -> None:
     bad = evaluate((29, 1), rank, transfer(DIFF), [(37, 1, 2, 1)])
     assert bad[0]["rank_errors"] == 36**2
     assert bad[0]["lift_errors"] == 37**2 - 1
+
+
+def test_generate_experiment_outside_entire_original_panel() -> None:
+    from math import prod
+
+    from autonomous_discovery.proof_engine.active_features import generated_design
+
+    original = design()
+    alias = (prod({q.p for q in original}) - 1, 1)
+    models = fit([DIFF, alias])
+    assert plan(models, original).classes == 1
+    expanded = generated_design(models)
+    challenge = plan(models, expanded)
+    assert challenge.depth == 1
+    assert challenge.path.remaining == [DIFF]
+    assert challenge.path.steps[0].probe.p == 37
+    # A vanishing common scale requires a moving factor and a divisor of the scale.
+    scaled = fit([DIFF, (41, -41)])
+    result = plan(scaled, generated_design(scaled))
+    assert result.path.steps[0].probe.p == 41
+    assert result.path.remaining == [DIFF]
+
+
+def test_characteristic_panel_recovers_all_response_classes() -> None:
+    from autonomous_discovery.proof_engine.active_features import generated_design
+
+    models = fit(candidates(30))
+    proposed = generated_design(models)
+    assert {q.p for q in proposed} == {2, 3, 5, 7, 11, 13, 17}
+    assert plan(models, proposed) == plan(models, design())
+    assert not generated_design({})
