@@ -34,7 +34,7 @@ class LeanVerifier:
         r"^\s*theorem\s+[A-Za-z_][A-Za-z0-9_]*\s*:\s*True\s*$"
     )
     _proof_pattern: re.Pattern[str] = re.compile(
-        r"^\s*by\s*\n\s*(exact\?|aesop|simp|trivial)\s*$",
+        r"^\s*by\s*\n\s*(exact\?|aesop|simp|simp <;> tauto|trivial)\s*$",
         re.IGNORECASE,
     )
 

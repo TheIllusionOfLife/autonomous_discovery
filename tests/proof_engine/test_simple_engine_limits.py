@@ -15,5 +15,5 @@ def _sample_conjecture() -> ConjectureCandidate:
 
 def test_simple_proof_engine_caps_excessive_retry_budget() -> None:
     engine = SimpleProofEngine()
-    attempts = engine.build_attempts(_sample_conjecture(), max_attempts=4)
-    assert len(attempts) == 3
+    attempts = engine.build_attempts(_sample_conjecture(), max_attempts=5)
+    assert len(attempts) == 4
