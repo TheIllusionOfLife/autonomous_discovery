@@ -128,3 +128,17 @@ def test_synthesized_certificates(project: Path, tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="Lean"):
         certify({Target.RANK: spurious}, project, bad)
     assert not (bad / "Ranks.lean").exists()
+
+
+def test_lean_rejection_expands_the_experiment() -> None:
+    from autonomous_discovery.proof_engine.rank_synthesis import Target
+    from autonomous_discovery.rank_experiment import refine
+
+    rounds = refine(ProjectConfig().lean_project_dir)
+    for target in Target:
+        history = rounds[target]
+        assert len(history) >= 2
+        assert history[0].proof is None
+        assert history[-1].proof is not None
+        assert history[0].expression != history[-1].expression
+        assert history[1].witness is not None
