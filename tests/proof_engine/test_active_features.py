@@ -85,3 +85,54 @@ def test_frozen_feature_transfers_to_augmented_rows() -> None:
     assert query(Probe(3, (MOVING,) * 3), lifted=True) == 4
     with pytest.raises(ValueError, match="Conflicting"):
         transfer((1, 0))
+
+
+def test_minimax_design_preserves_indistinguishable_forms() -> None:
+    from autonomous_discovery.proof_engine.active_features import plan
+
+    models = fit(candidates(30))
+    small = design((2, 3, 5))
+    result = plan(models, small)
+    assert result.depth >= len(result.path.steps)
+    assert set(result.path.remaining) == set(run(models, small).remaining)
+    assert result.classes < len(models)
+    full = plan(models, design())
+    assert full.classes == 22
+    assert full.path.remaining == [DIFF]
+    assert len(full.path.steps) <= full.depth <= 11
+    assert plan(dict(reversed(models.items())), design()) == full
+    assert plan(models, []).depth == 0
+    with pytest.raises(ValueError):
+        plan({}, design())
+
+
+def test_minimax_matches_exhaustive_binary_tree() -> None:
+    from autonomous_discovery.proof_engine.active_features import plan
+
+    models = fit(candidates(10))
+    probes = design((3, 5, 7))
+    signatures = {tuple(q.predict(f, expr) for q in probes) for f, expr in models.items()}
+
+    def depth(group: set[tuple[int, ...]]) -> int:
+        if len(group) <= 1:
+            return 0
+        return 1 + min(
+            max(depth({r for r in group if r[i] == y}) for y in answers)
+            for i in range(len(probes))
+            if len(answers := {r[i] for r in group}) > 1
+        )
+
+    assert plan(models, probes).depth == depth(signatures)
+
+
+def test_evaluation_uses_unseen_primes_and_detects_wrong_feature() -> None:
+    from autonomous_discovery.active_experiment import evaluate
+    from autonomous_discovery.proof_engine.active_features import transfer
+
+    rank = fit(candidates(2))[DIFF]
+    scores = evaluate(DIFF, rank, transfer(DIFF), [(37, 1, 2, 1), (3, 2, 3, 1)])
+    assert sum(row["tested"] for row in scores) == 37**2 + 9**3
+    assert all(row["rank_errors"] == row["lift_errors"] == 0 for row in scores)
+    bad = evaluate((29, 1), rank, transfer(DIFF), [(37, 1, 2, 1)])
+    assert bad[0]["rank_errors"] == 36**2
+    assert bad[0]["lift_errors"] == 37**2 - 1
