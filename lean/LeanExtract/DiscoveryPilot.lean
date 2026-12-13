@@ -330,6 +330,25 @@ theorem productRankLoss (s : ∀ i, Set (V i)) (hs : ∀ i, (s i).Nonempty) :
     simp [each]
   · omega
 
+/-- Expose the rank measurements as three naturals for arithmetic proof search. -/
+theorem transferRankLaw (s : ∀ i, Set (V i)) (hs : ∀ i, (s i).Nonempty)
+    (Q : ℕ → ℕ → ℕ → Prop)
+    (proof : ∀ a b r, r ≤ a → a - r = a - b - 1 → Q a b r) :
+    Q (∑ i, finrank K (Submodule.span K (s i)))
+      (∑ i, finrank K (differences K (s i)))
+      (finrank K (Submodule.span K (Set.pi Set.univ s))) := by
+  apply proof
+  · rw [← productDimension K (fun i => Submodule.span K (s i))]
+    apply Submodule.finrank_mono
+    exact Submodule.span_le.mpr fun _ hx i hi => Submodule.subset_span (hx i hi)
+  · have le (i : ι) : finrank K (differences K (s i)) ≤
+        finrank K (Submodule.span K (s i)) := by
+      apply Submodule.finrank_mono
+      apply Submodule.span_le.mpr
+      rintro _ ⟨a, ha, b, hb, rfl⟩
+      exact Submodule.sub_mem _ (Submodule.subset_span ha) (Submodule.subset_span hb)
+    rw [productRankLoss K s hs, Finset.sum_tsub_distrib _ (fun i _ => le i)]
+
 end Dimension
 
 end DiscoveryPilot

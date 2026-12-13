@@ -111,9 +111,8 @@ def test_fourth_attempt_solves_archived_field_goal(project: Path) -> None:
 
 
 def test_synthesized_certificates(project: Path, tmp_path: Path) -> None:
-    from autonomous_discovery.rank_experiment import certify, training_rows
-
     from autonomous_discovery.proof_engine.rank_synthesis import Sample, Target, synthesize
+    from autonomous_discovery.rank_experiment import certify, training_rows
 
     rows = training_rows()
     laws = {target: synthesize(rows, target).expression for target in Target}
