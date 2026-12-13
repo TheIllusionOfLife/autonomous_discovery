@@ -2,8 +2,9 @@
 
 import json
 import subprocess
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,6 +15,7 @@ from autonomous_discovery.proof_engine.rank_synthesis import (
     Sample,
     Target,
     sample,
+    select_feature,
     synthesize,
 )
 
@@ -136,9 +138,15 @@ def certify(laws: dict[Target, Expression], project: Path, output: Path) -> dict
 
 def main() -> None:
     config = ProjectConfig()
+    selection = select_feature(
+        chain(examples(2, 2, 1), examples(2, 2, 2), examples(3, 2, 2, max_size=3))
+    )
+    # The formal bridge interprets b as the sum of difference ranks only.
+    if selection.survivors != ["difference_rank"]:
+        raise RuntimeError(f"No unique supported feature: {selection.survivors}")
     history = refine(config.lean_project_dir)
     laws = {t: steps[-1].expression for t, steps in history.items()}
-    report = {
+    rounds = {
         t.name: [
             {
                 "factors": step.factors,
@@ -150,6 +158,17 @@ def main() -> None:
         ]
         for t, steps in history.items()
     }
+    checks = {}
+    for p, width, count, cap in [(2, 3, 2, None), (3, 1, 4, None), (5, 2, 2, 2)]:
+        tested = 0
+        for row in examples(p, width, count, max_size=cap):
+            observed = sample(row)
+            for target, expr in laws.items():
+                if expr.evaluate(observed) != target.value_at(observed):
+                    raise RuntimeError(f"{target.name} disagrees with {row}")
+            tested += 1
+        checks[f"p={p},width={width},count={count},cap={cap}"] = tested
+    report = {"selection": asdict(selection), "rounds": rounds, "held_out": checks}
     result = json.dumps(report, indent=2) + "\n"
     print(result, flush=True)
     digest = sha256(result.encode()).hexdigest()[:16]

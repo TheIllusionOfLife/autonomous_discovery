@@ -1,13 +1,17 @@
 """Synthesize natural-number expressions from directly measured ranks."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import product
 from operator import add
 from typing import NamedTuple
 
-from autonomous_discovery.counterexample_filter.vector_span import Observation, statistics
+from autonomous_discovery.counterexample_filter.vector_span import (
+    FEATURES,
+    Observation,
+    statistics,
+)
 
 
 class Sample(NamedTuple):
@@ -20,6 +24,42 @@ def sample(row: Observation) -> Sample:
     stats = [statistics(row.p, factor) for factor in row.factors]
     total = sum(x["rank"] for x in stats)
     return Sample(total, sum(x["difference_rank"] for x in stats), total - row.deficit)
+
+
+@dataclass(frozen=True)
+class Conflict:
+    p: int
+    inputs: tuple[int, int]
+    left_rank: int
+    right_rank: int
+
+
+@dataclass(frozen=True)
+class Selection:
+    survivors: list[str]
+    eliminated: dict[str, Conflict]
+    examined: int
+
+
+def select_feature(rows: Iterable[Observation]) -> Selection:
+    """Eliminate a feature when identical inputs imply two distinct outputs."""
+    seen: dict[str, dict[tuple[int, int], int]] = {key: {} for key in FEATURES}
+    eliminated = {}
+    examined = 0
+    for row in rows:
+        examined += 1
+        stats = [statistics(row.p, factor) for factor in row.factors]
+        total = sum(item["rank"] for item in stats)
+        rank = total - row.deficit
+        for key in list(seen):
+            inputs = (total, sum(item[key] for item in stats))
+            previous = seen[key].setdefault(inputs, rank)
+            if previous != rank:
+                eliminated[key] = Conflict(row.p, inputs, previous, rank)
+                del seen[key]
+        if len(seen) <= 1:
+            break
+    return Selection(list(seen), eliminated, examined)
 
 
 class Target(StrEnum):
