@@ -15,7 +15,14 @@ def test_pilot_certificates(tmp_path: Path) -> None:
         pytest.skip("Requires a built Mathlib snapshot")
     certificate = project / "DiscoveryPilot.lean"
     checks = tmp_path / "Check.lean"
-    names = ["rankCounterexample", "rankWithSurjection", "fieldDichotomy"]
+    names = [
+        "rankCounterexample",
+        "rankWithSurjection",
+        "fieldDichotomy",
+        "piSpanIff",
+        "piSpanOfZero",
+        "piSpanCounterexample",
+    ]
     checks.write_text(
         certificate.read_text() + "".join(f"\n#print axioms DiscoveryPilot.{n}\n" for n in names)
     )
@@ -26,4 +33,6 @@ def test_pilot_certificates(tmp_path: Path) -> None:
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    for name in names:
+        assert f"'DiscoveryPilot.{name}'" in result.stdout
     assert "sorryAx" not in result.stdout
