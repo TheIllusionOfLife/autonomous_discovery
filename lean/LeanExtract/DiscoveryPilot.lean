@@ -247,4 +247,89 @@ theorem vectorPiSpanIff (s : ∀ i, Set (V i)) (hs : ∀ i, (s i).Nonempty) :
 
 end Vector
 
+section Dimension
+open Module
+open scoped Classical
+
+variable (K : Type*) [Field K] {W : Type*} [AddCommGroup W] [Module K W]
+
+noncomputable def differences (s : Set W) : Submodule K W :=
+  Submodule.span K (Set.image2 (· - ·) s s)
+
+/-- A nonempty set adds at most one direction to the span of its differences. -/
+private theorem rankAtPoint [FiniteDimensional K W] (s : Set W) (v : W) (hv : v ∈ s) :
+    finrank K (Submodule.span K s) =
+      finrank K (differences K s) + if v ∈ differences K s then 0 else 1 := by
+  let D := differences K s
+  have eq : Submodule.span K s = D ⊔ Submodule.span K {v} := by
+    apply le_antisymm
+    · apply Submodule.span_le.mpr
+      intro x hx
+      exact Submodule.mem_sup.mpr ⟨x - v, Submodule.subset_span ⟨_, hx, _, hv, rfl⟩,
+        v, Submodule.mem_span_singleton_self _, sub_add_cancel _ _⟩
+    · refine sup_le (Submodule.span_le.mpr ?_) (Submodule.span_mono (Set.singleton_subset_iff.mpr hv))
+      rintro _ ⟨a, ha, b, hb, rfl⟩
+      exact Submodule.sub_mem _ (Submodule.subset_span ha) (Submodule.subset_span hb)
+  rw [eq]
+  split_ifs with h
+  · rw [sup_eq_left.mpr (Submodule.span_le.mpr (Set.singleton_subset_iff.mpr h)), add_zero]
+  · have hv0 : v ≠ 0 := fun he => h (by rw [he]; exact D.zero_mem)
+    have dim := Submodule.finrank_sup_add_finrank_inf_eq D (Submodule.span K {v})
+    rw [(Submodule.disjoint_span_singleton_of_notMem h).eq_bot, finrank_bot,
+      add_zero, finrank_span_singleton hv0] at dim
+    exact dim
+
+variable {ι : Type*} [Fintype ι] {V : ι → Type*}
+    [∀ i, AddCommGroup (V i)] [∀ i, Module K (V i)]
+
+private theorem productDifferences (s : ∀ i, Set (V i)) (hs : ∀ i, (s i).Nonempty) :
+    differences K (Set.pi Set.univ s) =
+      Submodule.pi Set.univ (fun i => differences K (s i)) := by
+  let t := fun i => Set.image2 (· - ·) (s i) (s i)
+  have hz (i : ι) : 0 ∈ t i := by
+    obtain ⟨x, hx⟩ := hs i
+    exact ⟨x, hx, x, hx, sub_self x⟩
+  unfold differences
+  rw [piSpanOfZero t hz]
+  congr 1
+  ext v
+  constructor
+  · rintro ⟨a, ha, b, hb, rfl⟩ i _
+    exact ⟨_, ha i trivial, _, hb i trivial, rfl⟩
+  · intro h
+    have pairs (i : ι) : ∃ a ∈ s i, ∃ b ∈ s i, a - b = v i := h i trivial
+    choose a ha b hb he using pairs
+    exact ⟨a, fun i _ => ha i, b, fun i _ => hb i, funext he⟩
+
+variable [∀ i, FiniteDimensional K (V i)]
+
+private theorem productDimension (p : ∀ i, Submodule K (V i)) :
+    finrank K (Submodule.pi Set.univ p) = ∑ i, finrank K (p i) := by
+  let e : Submodule.pi Set.univ p ≃ₗ[K] (∀ i, p i) :=
+    { toFun := fun x i => ⟨x.val i, x.property i trivial⟩
+      invFun := fun x => ⟨fun i => (x i).val, fun i _ => (x i).property⟩
+      left_inv := fun _ => rfl
+      right_inv := fun _ => rfl
+      map_add' := fun _ _ => rfl
+      map_smul' := fun _ _ => rfl }
+  rw [e.finrank_eq, Module.finrank_pi_fintype]
+
+/-- Exact dimension lost when generators must share their coefficients. -/
+theorem productRankLoss (s : ∀ i, Set (V i)) (hs : ∀ i, (s i).Nonempty) :
+    (∑ i, finrank K (Submodule.span K (s i))) -
+      finrank K (Submodule.span K (Set.pi Set.univ s)) =
+    ((∑ i, (finrank K (Submodule.span K (s i)) - finrank K (differences K (s i)))) - 1) := by
+  choose v hv using hs
+  have prod := rankAtPoint K (Set.pi Set.univ s) v (fun i _ => hv i)
+  rw [productDifferences K s (fun i => ⟨_, hv i⟩), productDimension] at prod
+  rw [prod]
+  simp_rw [fun i => rankAtPoint K (s i) (v i) (hv i), Nat.add_sub_cancel_left]
+  rw [Finset.sum_add_distrib]
+  split_ifs with h
+  · have each (i : ι) : v i ∈ differences K (s i) := h i trivial
+    simp [each]
+  · omega
+
+end Dimension
+
 end DiscoveryPilot
