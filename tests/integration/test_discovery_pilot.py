@@ -8,6 +8,10 @@ from pathlib import Path
 import pytest
 
 from autonomous_discovery.config import ProjectConfig
+from autonomous_discovery.conjecture_generator.models import ConjectureCandidate
+from autonomous_discovery.lean_bridge.runner import LeanRunner
+from autonomous_discovery.proof_engine.simple_engine import SimpleProofEngine
+from autonomous_discovery.verifier.lean_verifier import LeanVerifier
 
 pytestmark = pytest.mark.integration
 
@@ -86,3 +90,18 @@ def test_archived_statement_probe(tmp_path: Path, project: Path) -> None:
             print(name, msg["data"].splitlines()[0])
     assert seen == set(owners.values())
     assert seen - rejected == {"Ring.ofIsUnitOrEqZero"}
+
+
+def test_fourth_attempt_solves_archived_field_goal(project: Path) -> None:
+    candidate = ConjectureCandidate(
+        gap_missing_decl="Ring.ofIsUnitOrEqZero",
+        lean_statement="theorem Ring.ofIsUnitOrEqZero {α} [Field α] (a : α) : IsUnit a ∨ a = 0",
+        rationale="Replay the only well-typed archived header.",
+        model_id="gpt-oss:20b",
+        temperature=0.0,
+    )
+    attempts = SimpleProofEngine().build_attempts(candidate, max_attempts=4)
+    assert len(attempts) == 4
+    verifier = LeanVerifier(runner=LeanRunner(project_dir=project), require_sandbox=False)
+    result = verifier.verify(attempts[3].statement, attempts[3].proof_script)
+    assert result.success, result.stderr
