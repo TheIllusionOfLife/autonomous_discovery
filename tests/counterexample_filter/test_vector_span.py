@@ -137,3 +137,25 @@ def test_extrapolate_deficit_to_four_factors() -> None:
     assert winner.predict_deficit(row) == row.deficit
     for other in examples(2, 1, 4):
         assert winner.predict_deficit(other) == other.deficit
+
+
+def test_replay_rejects_empty_and_untrusted_trace_before_model_access(tmp_path) -> None:
+    import json
+
+    from autonomous_discovery.vector_experiment import read_replay
+
+    path = tmp_path / "results.json"
+    for model in ({}, {"name": "a", "trace": []}, {"name": "b", "trace": [{}]}):
+        path.write_text(json.dumps({"model": model}))
+        with pytest.raises(ValueError):
+            read_replay(path)
+
+
+def test_report_names_are_distinct_and_content_addressed(tmp_path) -> None:
+    from autonomous_discovery.vector_experiment import save_report
+
+    a = save_report(tmp_path, {"run": 1})
+    b = save_report(tmp_path, {"run": 2})
+    assert a != b
+    assert a.read_text() != b.read_text()
+    assert a == save_report(tmp_path, {"run": 1})
