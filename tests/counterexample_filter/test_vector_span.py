@@ -1,0 +1,86 @@
+"""Independent span closure and adversarial examples for vector factors."""
+
+from itertools import product
+
+import pytest
+
+from autonomous_discovery.counterexample_filter.vector_span import (
+    Hypothesis,
+    discover,
+    examples,
+    measure,
+    parse_proposal,
+    statistics,
+)
+
+
+def closure(p, vectors):
+    points = {tuple(0 for _ in vectors[0])}
+    for v in vectors:
+        points = {
+            tuple((x + c * y) % p for x, y in zip(point, v, strict=True))
+            for point in points
+            for c in range(p)
+        }
+    return points
+
+
+def test_binary_plane_matches_explicit_closure() -> None:
+    rows = list(examples(2, 2, 2))
+    assert len(rows) == 225
+    for row in rows:
+        left, right = row.factors
+        direct = closure(2, [x + y for x, y in product(left, right)])
+        assert row.equal == (len(direct) == len(closure(2, left)) * len(closure(2, right)))
+
+
+def test_old_features_cannot_distinguish_these_sets() -> None:
+    line = ((1, 0), (1, 1), (1, 2))
+    triangle = ((1, 0), (1, 1), (2, 0))
+    assert not measure(3, (line, line)).equal
+    assert measure(3, (line, triangle)).equal
+    for key in ("size", "nonzero", "rank"):
+        assert statistics(3, line)[key] == statistics(3, triangle)[key]
+
+
+def test_refinement_rejects_the_scalar_rule_and_transfers() -> None:
+    initial = Hypothesis("fixed", "eq", "one", 1)
+    result = discover(list(examples(3, 2, 2, max_size=3)), initial)
+    assert result.trace[0].counterexample is not None
+    assert result.trace[-1].counterexample is None
+    assert result.winner is not None
+    assert all(result.winner.predict(r) == r.equal for r in examples(2, 2, 3))
+
+
+def test_proposal_cannot_supply_executable_code_or_invalid_thresholds() -> None:
+    data = {"left": "rank", "op": "gt", "right": "size", "limit": 1}
+    assert parse_proposal(data) == Hypothesis("rank", "gt", "size", 1)
+    for invalid in ({"left": "exec()"}, {"limit": True}, {"limit": -1}, {"extra": 0}):
+        with pytest.raises(ValueError):
+            parse_proposal(data | invalid)
+
+
+@pytest.mark.parametrize(
+    "p, factors",
+    [
+        (4, (((1,),),)),
+        (2, ()),
+        (2, ((),)),
+        (2, (((1,), (1,)),)),
+        (2, (((1,), (1, 0)),)),
+        (3, (((3,),),)),
+    ],
+)
+def test_invalid_cases(p, factors) -> None:
+    with pytest.raises(ValueError):
+        measure(p, factors)
+
+
+def test_refinement_fails_closed_on_unknown_or_contradictory_data() -> None:
+    from dataclasses import replace
+
+    row = measure(2, (((1,),), ((1,),)))
+    initial = Hypothesis("fixed", "eq", "one", 1)
+    with pytest.raises(ValueError):
+        discover([], initial)
+    assert discover([row, replace(row, equal=True)], initial).winner is None
