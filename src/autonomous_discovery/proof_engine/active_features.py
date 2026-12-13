@@ -180,7 +180,10 @@ class Result:
     steps: list[Step]
 
 
-def run(models: Models, pool: list[Probe], *, active: bool = True) -> Result:
+def run(
+    models: Models, pool: list[Probe], *, active: bool = True, skip_unanimous: bool = False
+) -> Result:
+    """Compare greedy and ordered selection. Skipping assumes a realizable target."""
     live = dict(models)
     steps = []
     pending = list(pool)
@@ -189,8 +192,11 @@ def run(models: Models, pool: list[Probe], *, active: bool = True) -> Result:
         if probe is None:
             break
         pending.remove(probe)
+        predictions = {f: probe.predict(f, expr) for f, expr in live.items()}
+        if skip_unanimous and len(set(predictions.values())) == 1:
+            continue
         observed = query(probe)
-        eliminated = [f for f, expr in live.items() if probe.predict(f, expr) != observed]
+        eliminated = [f for f, value in predictions.items() if value != observed]
         for f in eliminated:
             del live[f]
         steps.append(Step(probe, observed, eliminated))

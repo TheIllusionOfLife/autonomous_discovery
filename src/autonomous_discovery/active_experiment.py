@@ -132,14 +132,18 @@ def main() -> None:
     if len(planned.path.remaining) != 1:
         raise RuntimeError(f"Unresolved: {planned.path.remaining}")
     (winner,) = planned.path.remaining
+    filtered = run(models, pool, active=False, skip_unanimous=True)
     random_costs = []
+    filtered_costs = []
     for seed in range(100):
         shuffled = Random(seed).sample(pool, len(pool))
         baseline = run(models, shuffled, active=False)
-        if baseline.remaining != [winner]:
+        reduced = run(models, shuffled, active=False, skip_unanimous=True)
+        if baseline.remaining != [winner] or reduced.remaining != [winner]:
             raise RuntimeError("Random order changed the identified feature")
         random_costs.append(len(baseline.steps))
-    if greedy.remaining != [winner] or ordered.remaining != [winner]:
+        filtered_costs.append(len(reduced.steps))
+    if any(r.remaining != [winner] for r in (greedy, ordered, filtered)):
         raise RuntimeError("Designs disagree")
     rank = models[winner]
     lifted = transfer(winner)
@@ -178,6 +182,11 @@ def main() -> None:
         "ordered_queries": len(ordered.steps),
         "shuffle_seeds_0_to_99": random_costs,
         "shuffle_median": median(random_costs),
+        "skip_unanimous": {
+            "ordered_queries": len(filtered.steps),
+            "shuffle_seeds_0_to_99": filtered_costs,
+            "shuffle_median": median(filtered_costs),
+        },
         "winner": winner,
         "rank": rank.lean(),
         "lift": lifted.lean(),
@@ -201,6 +210,9 @@ def main() -> None:
         f"Ordered {len(ordered.steps)}, median shuffled {median(random_costs)}, "
         f"greedy {len(greedy.steps)}, planned {len(planned.path.steps)} "
         f"(minimax depth {planned.depth})"
+    )
+    print(
+        f"Skip unanimous: ordered {len(filtered.steps)}, median shuffled {median(filtered_costs)}"
     )
     print(f"{sum(row['tested'] for row in scores)} products, both laws exact. Lean passed.")
 
