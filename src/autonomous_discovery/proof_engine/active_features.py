@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
 from itertools import chain, combinations, combinations_with_replacement, product
 
 from autonomous_discovery.counterexample_filter.pi_span import check_prime, modular_rank
@@ -168,3 +168,57 @@ def run(models: Models, pool: list[Probe], *, active: bool = True) -> Result:
             del live[f]
         steps.append(Step(probe, observed, eliminated))
     return Result(list(live), steps)
+
+
+@dataclass(frozen=True)
+class Plan:
+    classes: int
+    depth: int
+    path: Result
+
+
+def plan(models: Models, pool: list[Probe]) -> Plan:
+    """Minimize worst-case queries over distinguishable prediction signatures.
+
+    Finite exact decision-tree search. The oracle is used only to walk the
+    selected path. If all models err, return an empty survivor set.
+    """
+    if not models:
+        raise ValueError("Expected at least one model")
+    by_form = {f: tuple(q.predict(f, models[f]) for q in pool) for f in sorted(models)}
+    signatures = sorted(set(by_form.values()))
+    # Queries giving the same partition are interchangeable in any subtree.
+    partitions: dict[frozenset[frozenset[int]], int] = {}
+    for j, column in enumerate(zip(*signatures, strict=True)):
+        groups: dict[int, set[int]] = {}
+        for i, y in enumerate(column):
+            groups.setdefault(y, set()).add(i)
+        if len(groups) > 1:
+            partitions.setdefault(frozenset(map(frozenset, groups.values())), j)
+
+    @cache
+    def solve(live: frozenset[int]) -> tuple[int, int]:
+        if len(live) <= 1:
+            return 0, -1
+        options = []
+        for groups, j in partitions.items():
+            parts = [g & live for g in groups if g & live]
+            if len(parts) > 1:
+                options.append(
+                    (1 + max(solve(part)[0] for part in parts), max(map(len, parts)), j)
+                )
+        depth, _, index = min(options)
+        return depth, index
+
+    live = frozenset(range(len(signatures)))
+    depth, j = solve(live)
+    remaining = list(by_form)
+    steps = []
+    while j >= 0:
+        observed = query(pool[j])
+        eliminated = [f for f in remaining if by_form[f][j] != observed]
+        steps.append(Step(pool[j], observed, eliminated))
+        remaining = [f for f in remaining if by_form[f][j] == observed]
+        live = frozenset(i for i in live if signatures[i][j] == observed)
+        _, j = solve(live)
+    return Plan(len(signatures), depth, Result(remaining, steps))

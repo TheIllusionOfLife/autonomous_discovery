@@ -1,8 +1,24 @@
 """Certify actively chosen pair expressions and their transferred rank laws."""
 
+import json
+from dataclasses import asdict
+from hashlib import sha256
 from pathlib import Path
+from random import Random
+from statistics import median
 
-from autonomous_discovery.proof_engine.active_features import Form
+from autonomous_discovery.config import ProjectConfig
+from autonomous_discovery.proof_engine.active_features import (
+    Form,
+    candidates,
+    design,
+    fit,
+    panel,
+    plan,
+    query,
+    run,
+    transfer,
+)
 from autonomous_discovery.proof_engine.rank_synthesis import Expression
 from autonomous_discovery.rank_experiment import verify_source
 
@@ -63,3 +79,108 @@ end DiscoveryPilot
     ]
     source += "".join(f"#print axioms {name}\n" for name in names)
     verify_source(source, names, project, output, "Active.lean")
+
+
+def evaluate(
+    form: Form, rank: Expression, lifted: Expression, panels: list[tuple[int, int, int, int]]
+) -> list[dict[str, int]]:
+    """Score both frozen laws against independently row-reduced product matrices."""
+    scores = []
+    for p, width, count, cap in panels:
+        tested = rank_errors = lift_errors = 0
+        for probe in panel(p, width, count, cap):
+            inputs = probe.inputs(form)
+            rank_errors += rank.evaluate(inputs) != query(probe)
+            lift_errors += lifted.evaluate(inputs) != query(probe, lifted=True)
+            tested += 1
+        scores.append(
+            dict(
+                p=p,
+                width=width,
+                count=count,
+                cap=cap,
+                tested=tested,
+                rank_errors=rank_errors,
+                lift_errors=lift_errors,
+            )
+        )
+    return scores
+
+
+def main() -> None:
+    config = ProjectConfig()
+    forms = candidates(30)
+    models = fit(forms)
+    pool = design()
+    planned = plan(models, pool)
+    limited = run(models, design((2, 3, 5)))
+    greedy = run(models, pool)
+    ordered = run(models, pool, active=False)
+    if len(planned.path.remaining) != 1:
+        raise RuntimeError(f"Unresolved: {planned.path.remaining}")
+    (winner,) = planned.path.remaining
+    random_costs = []
+    for seed in range(100):
+        shuffled = Random(seed).sample(pool, len(pool))
+        baseline = run(models, shuffled, active=False)
+        if baseline.remaining != [winner]:
+            raise RuntimeError("Random order changed the identified feature")
+        random_costs.append(len(baseline.steps))
+    if greedy.remaining != [winner] or ordered.remaining != [winner]:
+        raise RuntimeError("Designs disagree")
+    rank = models[winner]
+    lifted = transfer(winner)
+    scores = evaluate(
+        winner,
+        rank,
+        lifted,
+        [
+            (3, 3, 2, 2),
+            (5, 1, 5, 2),
+            (37, 1, 2, 2),
+        ],
+    )
+    if any(row["rank_errors"] or row["lift_errors"] for row in scores):
+        raise RuntimeError(f"Validation failed: {scores}")
+    # Pick a rival by its observed behavior on the limited panel, before scoring.
+    rival = max(f for f in limited.remaining if f != winner)
+    report = {
+        "leaf_budget": 30,
+        "generated": len(forms),
+        "binary_survivors": len(models),
+        "binary_laws": sorted({expr.lean() for expr in models.values()}),
+        "probe_count": len(pool),
+        "limited": asdict(limited),
+        "planned": asdict(planned),
+        "greedy": asdict(greedy),
+        "ordered_queries": len(ordered.steps),
+        "shuffle_seeds_0_to_99": random_costs,
+        "shuffle_median": median(random_costs),
+        "winner": winner,
+        "rank": rank.lean(),
+        "lift": lifted.lean(),
+        "held_out": scores,
+        "rival": rival,
+        "rival_control": evaluate(rival, models[rival], lifted, [(37, 1, 2, 1)]),
+    }
+    result = json.dumps(report, indent=2) + "\n"
+    digest = sha256(result.encode()).hexdigest()[:16]
+    output = config.data_processed_dir / "active_features" / digest
+    certify_active(winner, rank, lifted, config.lean_project_dir, output)
+    (output / "history.json").write_text(result)
+    print(output)
+    print(
+        f"{len(forms)} forms -> {len(models)} binary fits -> {len(limited.remaining)} "
+        f"on 2,3,5 -> {winner} on full panel"
+    )
+    print(f"Rank {rank.lean()}, lift {lifted.lean()}")
+    print(
+        f"Ordered {len(ordered.steps)}, median shuffled {median(random_costs)}, "
+        f"greedy {len(greedy.steps)}, planned {len(planned.path.steps)} "
+        f"(minimax depth {planned.depth})"
+    )
+    print(f"{sum(row['tested'] for row in scores)} products, both laws exact. Lean passed.")
+
+
+if __name__ == "__main__":
+    main()
