@@ -34,6 +34,7 @@ def test_pilot_certificates(tmp_path: Path, project: Path) -> None:
         "piSpanIff",
         "piSpanOfZero",
         "piSpanCounterexample",
+        "scalarPiSpanIff",
     ]
     checks.write_text(
         certificate.read_text() + "".join(f"\n#print axioms DiscoveryPilot.{n}\n" for n in names)
