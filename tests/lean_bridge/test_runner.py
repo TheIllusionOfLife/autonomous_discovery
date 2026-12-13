@@ -1,5 +1,6 @@
 """TDD tests for LeanRunner (Python→Lean subprocess bridge)."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -128,7 +129,7 @@ class TestLeanRunnerIntegration:
         assert "leanprover" in result.stdout.lower() or "lean" in result.stdout.lower()
 
 
-def test_availability_uses_same_toolchain_directory_as_verification(tmp_path) -> None:
+def test_availability_uses_same_toolchain_directory_as_verification(tmp_path: Path) -> None:
     runner = LeanRunner(project_dir=tmp_path)
     with patch("autonomous_discovery.lean_bridge.runner.subprocess.run") as run:
         run.return_value.returncode = 0

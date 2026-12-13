@@ -39,6 +39,7 @@ class LeanRunner:
         try:
             result = subprocess.run(
                 ["lean", "--version"],
+                cwd=self.project_dir,
                 capture_output=True,
                 text=True,
                 timeout=30,
