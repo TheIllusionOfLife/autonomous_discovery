@@ -1,6 +1,6 @@
 """Counterexample-guided search over products of finite vector sets."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import chain, combinations, product
@@ -48,7 +48,11 @@ def statistics(p: int, s: Factor) -> Mapping[str, int]:
 class Observation:
     p: int
     factors: Factors
-    equal: bool
+    deficit: int
+
+    @property
+    def equal(self) -> bool:
+        return self.deficit == 0
 
 
 def measure(p: int, factors: Factors) -> Observation:
@@ -57,7 +61,7 @@ def measure(p: int, factors: Factors) -> Observation:
         raise ValueError("Expected at least one factor")
     target = sum(statistics(p, s)["rank"] for s in factors)
     vectors = (tuple(chain.from_iterable(v)) for v in product(*factors))
-    return Observation(p, factors, modular_rank(p, vectors, target) == target)
+    return Observation(p, factors, target - modular_rank(p, vectors, target))
 
 
 def examples(
@@ -80,9 +84,14 @@ class Hypothesis:
     right: str
     limit: int
 
-    def predict(self, row: Observation) -> bool:
+    def predict_deficit(self, row: Observation) -> int:
+        """Extrapolate a threshold excess to a quantitative dimension loss."""
         stats = (statistics(row.p, s) for s in row.factors)
-        return sum(OPS[self.op](x[self.left], x[self.right]) for x in stats) <= self.limit
+        count = sum(OPS[self.op](x[self.left], x[self.right]) for x in stats)
+        return max(0, count - self.limit)
+
+    def predict(self, row: Observation) -> bool:
+        return self.predict_deficit(row) == 0
 
 
 def parse_proposal(data: object) -> Hypothesis:
@@ -117,25 +126,25 @@ class Result:
         return last.rule if last.counterexample is None else None
 
 
-def _rules(initial: Hypothesis, max_limit: int) -> Iterator[Hypothesis]:
-    yield initial
+def _rules(max_limit: int) -> Iterator[Hypothesis]:
     # First exhaust comparisons of raw features, then allow pairwise transforms.
     for pool in (BASE, FEATURES):
         for left, right in combinations(pool, 2):
             if pool == FEATURES and right in BASE:
                 continue
             for op, limit in product(OPS, range(max_limit + 1)):
-                rule = Hypothesis(left, op, right, limit)
-                if rule != initial:
-                    yield rule
+                yield Hypothesis(left, op, right, limit)
 
 
-def discover(rows: list[Observation], initial: Hypothesis) -> Result:
+def discover(
+    rows: list[Observation], initial: Hypothesis, *, proposals: Iterable[Hypothesis] = ()
+) -> Result:
     if not rows:
         raise ValueError("No training observations")
     trace = []
     witnesses = []
-    for rule in _rules(initial, max(len(r.factors) for r in rows)):
+    fallback = _rules(max(len(r.factors) for r in rows))
+    for rule in chain([initial], proposals, fallback):
         if any(rule.predict(w) != w.equal for w in witnesses):
             continue
         witness = next((r for r in rows if rule.predict(r) != r.equal), None)

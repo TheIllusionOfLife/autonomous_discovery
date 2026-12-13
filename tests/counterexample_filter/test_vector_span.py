@@ -83,7 +83,7 @@ def test_refinement_fails_closed_on_unknown_or_contradictory_data() -> None:
     initial = Hypothesis("fixed", "eq", "one", 1)
     with pytest.raises(ValueError):
         discover([], initial)
-    assert discover([row, replace(row, equal=True)], initial).winner is None
+    assert discover([row, replace(row, deficit=0)], initial).winner is None
 
 
 def test_proposal_feedback_contains_only_rejected_trials() -> None:

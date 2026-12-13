@@ -4,6 +4,7 @@ import argparse
 import json
 from collections.abc import Iterable
 from dataclasses import asdict
+from pathlib import Path
 
 import httpx
 
@@ -26,6 +27,12 @@ INITIAL = Hypothesis("fixed", "eq", "one", 1)
 def feedback(trace: list[Trial]) -> str:
     if any(t.counterexample is None for t in trace):
         raise ValueError("Only rejected hypotheses belong in feedback")
+    rejected = []
+    for trial in trace:
+        record = asdict(trial)
+        deficit = record["counterexample"].pop("deficit")
+        record["counterexample"]["equal"] = deficit == 0
+        rejected.append(record)
     return """Find when the linear span of a Cartesian product of nonempty vector sets
 equals the product of their linear spans over F_p. Propose a rule true iff at most
 limit factors satisfy (left op right). Features of each factor are:
@@ -35,7 +42,7 @@ sum_size, sum_rank, difference_size, difference_rank measure cardinality and ran
 of all pairwise sums or differences (include equal pairs).
 Use eq, lt or gt. Return JSON keys left, op, right, limit. Do not repeat a
 refuted rule. Previous rules with counterexamples and ground truth equal:
-""" + json.dumps([asdict(t) for t in trace])
+""" + json.dumps(rejected)
 
 
 def propose(config: LLMConfig, trace: list[Trial]) -> Hypothesis:
@@ -69,23 +76,32 @@ def propose(config: LLMConfig, trace: list[Trial]) -> Hypothesis:
         trust_env=False,
     )
     response.raise_for_status()
-    return parse_proposal(json.loads(response.json()["message"]["content"]))
+    payload = response.json()
+    content = payload["message"]["content"]
+    if not content.strip():
+        raise ValueError(f"No hypothesis returned (finish reason: {payload.get('done_reason')})")
+    return parse_proposal(json.loads(content))
 
 
 def score(rows: Iterable[Observation], rules: dict[str, Hypothesis]) -> dict:
     total = unequal = 0
     errors = dict.fromkeys(rules, 0)
+    deficit_errors = dict.fromkeys(rules, 0)
     for row in rows:
         total += 1
         unequal += not row.equal
         for name, rule in rules.items():
-            errors[name] += rule.predict(row) != row.equal
-    return {"total": total, "unequal": unequal, "errors": errors}
+            predicted = rule.predict_deficit(row)
+            errors[name] += (predicted == 0) != row.equal
+            deficit_errors[name] += predicted != row.deficit
+    return {"total": total, "unequal": unequal, "errors": errors, "deficit_errors": deficit_errors}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", help="Installed Ollama model, optional")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--replay", type=Path, help="Replay only rules from a model report")
+    source.add_argument("--model", help="Installed Ollama model, optional")
     parser.add_argument("--port", type=int, default=11434)
     args = parser.parse_args()
     train = list(examples(3, 2, 2, max_size=3))
@@ -97,27 +113,48 @@ def main() -> None:
     rules = {"scalar": INITIAL, "search": winner}
     output = ProjectConfig().data_processed_dir / "vector"
     output.mkdir(parents=True, exist_ok=True)
-    if args.model:
-        config = LLMConfig(ollama_base_url=f"http://127.0.0.1:{args.port}", model_name=args.model)
+    if args.model or args.replay:
+        saved = json.loads(args.replay.read_text())["model"] if args.replay else None
+        name = saved["name"] if saved else args.model
+        config = LLMConfig(ollama_base_url=f"http://127.0.0.1:{args.port}", model_name=name)
         model = Result([search.trace[0]])
-        for _ in range(5):
-            rule = propose(config, model.trace)
+        for index in range(1, 6):
+            if saved and index >= len(saved["trace"]):
+                break
+            rule = (
+                parse_proposal(saved["trace"][index]["rule"])
+                if saved
+                else propose(config, model.trace)
+            )
             trial = Trial(rule, next((r for r in train if rule.predict(r) != r.equal), None))
             model.trace.append(trial)
             print(trial, flush=True)
             if trial.counterexample is None:
                 break
-        report["model"] = {"name": args.model, **asdict(model)}
+        report["model"] = {"name": name, **asdict(model)}
+        hybrid = discover(train, INITIAL, proposals=(t.rule for t in model.trace[1:]))
+        if hybrid.winner is None:
+            raise RuntimeError("No consistent repair")
+        report["hybrid"] = asdict(hybrid)
+        rules["hybrid"] = hybrid.winner
         rules["model_last"] = model.trace[-1].rule
     # Freeze the rules before exposing any new observations.
     report["training"] = score(train, rules)
     report["held_out"] = {}
-    for p, width, count, cap in [(2, 2, 3, None), (2, 3, 2, None), (5, 2, 2, 2)]:
+    for p, width, count, cap in [
+        (2, 2, 3, None),
+        (2, 3, 2, None),
+        (5, 2, 2, 2),
+        (2, 2, 4, None),
+        (3, 2, 3, 2),
+    ]:
         key = f"p={p},width={width},factors={count},max_size={cap}"
         result = score(examples(p, width, count, max_size=cap), rules)
         report["held_out"][key] = result
         print(key, result, flush=True)
-    path = output / ("model.json" if args.model else "symbolic.json")
+    path = output / (
+        "replay.json" if args.replay else "model.json" if args.model else "symbolic.json"
+    )
     path.write_text(json.dumps(report, indent=2) + "\n")
     print(path)
 
