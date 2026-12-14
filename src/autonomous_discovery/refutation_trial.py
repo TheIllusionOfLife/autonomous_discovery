@@ -1,5 +1,6 @@
 """Replay the last exam, then transfer the same probe designs to larger systems."""
 
+import argparse
 import json
 from collections import Counter
 from dataclasses import asdict
@@ -11,11 +12,13 @@ from random import Random
 from autonomous_discovery.blind_trial import Case, measure, spectrum, truth
 from autonomous_discovery.config import ProjectConfig
 from autonomous_discovery.proof_engine.refutation import (
+    LIMIT,
     MENU,
     PANEL,
     POLICIES,
     PREFIX,
     Result,
+    extend,
     recover_prefix,
     run,
 )
@@ -24,6 +27,7 @@ from autonomous_discovery.proof_engine.revision import (
     Rule,
     compile_program,
     first_error,
+    predict,
 )
 from autonomous_discovery.revision_evaluation import held_out
 from autonomous_discovery.revision_trial import Outcome
@@ -44,7 +48,21 @@ def cohorts() -> dict[str, list[Case]]:
     }
 
 
-def _submit(case: Case, decoder: Dictionary) -> tuple[dict[str, Result], dict[int, int]]:
+def continuation(dev: list[Case]) -> list[Case]:
+    seen = set(dev)
+    return [c for c in held_out(order=13, labels=1) if c not in seen]
+
+
+def learn(errors: list[tuple[int, int]]) -> tuple[int, int]:
+    """Only add a single pulse if the development failures agree."""
+    if len(set(errors)) != 1 or errors[0][0] <= LIMIT or errors[0][1] <= 0:
+        raise ValueError("No common positive residual outside the probe range")
+    return errors[0]
+
+
+def _submit(
+    case: Case, decoder: Dictionary, term: tuple[int, int] | None
+) -> tuple[dict[str, Result], dict[int, int]]:
     # Cache only within a system. Each policy is charged for all its own queries.
     measured = {}
 
@@ -58,6 +76,11 @@ def _submit(case: Case, decoder: Dictionary) -> tuple[dict[str, Result], dict[in
     base = recover_prefix(prefix) if old is None else old
     runs = {"previous": Result((), (), old), "prefix": Result((), (), base)}
     seed = int.from_bytes(sha256(str((SEED, prefix)).encode()).digest())
+    if term is not None:
+        if base is None:
+            raise ValueError("No base for extension")
+        active = run(base, observe, "adaptive", BUDGET)
+        return {"adaptive": active, "extended": extend(active, term, observe)}, measured
     for name in (*POLICIES, "fixed10"):
         policy, limit = ("fixed", 10) if name == "fixed10" else (name, BUDGET)
         runs[name] = (
@@ -83,16 +106,17 @@ def _audit(case: Case, runs: dict[str, Result], measured: dict[int, int]) -> dic
     }
 
 
-def evaluate(cases: list[Case]) -> dict:
+def evaluate(cases: list[Case], term: tuple[int, int] | None = None) -> dict:
     decoder = Dictionary(compile_program(PREVIOUS), PREFIX)
     records = []
     for case in cases:
-        runs, measured = _submit(case, decoder)
+        runs, measured = _submit(case, decoder, term)
         records.append(dict(case=asdict(case), runs=_audit(case, runs, measured)))
 
     summary = {}
-    old = [r["runs"]["previous"]["status"] for r in records]
-    for name in ("previous", "prefix", *POLICIES, "fixed10"):
+    arms = ("adaptive", "extended") if term else ("previous", "prefix", *POLICIES, "fixed10")
+    old = [r["runs"][arms[0]]["status"] for r in records]
+    for name in arms:
         rows = [r["runs"][name] for r in records]
         changes = Counter((a, r["status"]) for a, r in zip(old, rows, strict=True))
         summary[name] = dict(
@@ -106,17 +130,45 @@ def evaluate(cases: list[Case]) -> dict:
     return dict(summary=summary, records=records)
 
 
+def development_errors(dev: list[Case]) -> list[tuple[int, int]]:
+    """Use the independent scorer on development systems only, then remeasure."""
+    decoder = Dictionary(compile_program(PREVIOUS), PREFIX)
+    errors = []
+    for case in dev:
+        runs, measured = _submit(case, decoder, None)
+        active = runs["adaptive"]
+        witness = _audit(case, runs, measured)["adaptive"]["witness"]
+        if active.rule is None:
+            raise ValueError("Unresolved development case")
+        if witness is not None:
+            if active.live != (0,):
+                raise ValueError("The zero branch does not explain every failure")
+            errors.append((witness, measure(case, witness) - predict(active.rule, witness)))
+    return errors
+
+
 def main() -> None:
-    for name, cases in cohorts().items():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extend", action="store_true")
+    args = parser.parse_args()
+    sets = cohorts()
+    term = None
+    if args.extend:
+        dev = sets["stress"]
+        errors = development_errors(dev)
+        term = learn(errors)
+        print(f"Frozen extension {term} from {len(errors)} errors", flush=True)
+        sets = {"continuation": continuation(dev)}
+    for name, cases in sets.items():
         report = dict(
             cohort=name,
             prefix=PREFIX,
-            prior=PANEL,
-            menu=MENU,
+            prior=(*PANEL, term) if term else PANEL,
+            menu=(*MENU, term[0]) if term else MENU,
             budget=BUDGET,
             seed=SEED,
             program=PREVIOUS,
-            **evaluate(cases),
+            **evaluate(cases, term),
         )
         payload = json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n"
         digest = sha256(payload.encode()).hexdigest()[:16]

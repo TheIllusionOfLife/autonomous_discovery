@@ -123,3 +123,20 @@ def run(
         d, w = PANEL[live[0]]
         rule = base + ((Atom(d, (0,)), w),)
     return Result(live, tuple(trace), rule)
+
+
+def extend(result: Result, term: tuple[int, int], observe: Callable[[int], int]) -> Result:
+    """A period beyond the original horizon was invisible on the entire zero path."""
+    d, w = term
+    if d <= LIMIT or w <= 0:
+        raise ValueError("Expected a positive pulse beyond the original query range")
+    if result.live != (0,) or result.rule is None:
+        return result
+    y = observe(d)
+    delta = y - predict(result.rule, d)
+    trace = (*result.trace, (d, y))
+    if delta == 0:
+        return Result((0,), trace, result.rule)
+    if delta == w:
+        return Result((len(PANEL),), trace, result.rule + ((Atom(d, (0,)), w),))
+    return Result((), trace, None)
