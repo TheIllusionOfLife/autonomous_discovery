@@ -58,3 +58,28 @@ def test_local_edits_accumulate_without_changing_the_decoder() -> None:
     assert rounds[0]["winner"]["counts"]["exact"] == 1
     assert rounds[1]["winner"]["counts"]["exact"] == 2
     assert rounds[1]["parent"] == rounds[0]["winner"]["program"]
+
+
+def test_observed_errors_propose_changes_without_hidden_cycles() -> None:
+    from autonomous_discovery.revision_evaluation import counterexample_bound
+    from autonomous_discovery.revision_trial import Example
+
+    values = [int(n % 127 == 0) for n in range(1,257)]
+    assert counterexample_bound(BASE,[Example(values,(0,))],16) == 127
+    assert counterexample_bound(BASE,[Example(values,(99,))],16) == 127
+    assert counterexample_bound(BASE,[Example([0]*256,(1,))],16) == 32
+
+
+def test_independent_second_exam_and_paired_edit_budgets() -> None:
+    from autonomous_discovery.revision_evaluation import edit_search
+    from autonomous_discovery.revision_trial import batch
+
+    new = held_out(order=11, labels=10)
+    assert len(set(new)) == len(new) == 1106
+    assert set(new).isdisjoint(held_out())
+    examples = batch([Case("permutation", tuple(range(1, 67))+(0,))],256)
+    for guided in (True,False):
+        rounds = edit_search(examples,generations=3,guided=guided)
+        assert sum(len(r["proposals"]) for r in rounds) == 18
+        if guided:
+            assert "range(1, 68)" in rounds[0]["proposals"][2]["program"]
