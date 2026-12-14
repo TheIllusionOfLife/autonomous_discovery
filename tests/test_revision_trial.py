@@ -55,3 +55,17 @@ def test_reject_invalid_programs_without_rewarding_abstention() -> None:
     assert invalid.error and not invalid.outcomes
     with pytest.raises(ValueError):
         select([invalid])
+
+
+def test_partial_inference_log_resumes_only_matching_history(tmp_path) -> None:
+    from autonomous_discovery.revision_trial import checkpoint
+
+    path = tmp_path / "calls.jsonl"
+    prior = {"prompt": "first", "arm":"scores", "seed": 1, "response":{"reply": {}}}
+    assert checkpoint(path, 0, "scores", 1, "first") is None
+    import json
+    path.write_text(json.dumps(prior)+"\n")
+    assert checkpoint(path, 0, "scores", 1, "first") == prior["response"]
+    assert checkpoint(path, 1, "failures", 1, "next") is None
+    with pytest.raises(ValueError):
+        checkpoint(path, 0, "scores", 1, "changed")
