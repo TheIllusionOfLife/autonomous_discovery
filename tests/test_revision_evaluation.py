@@ -44,3 +44,17 @@ def test_matched_budgets_report_exact_recovery_and_lost_cases() -> None:
         assert results["mutation"]["gained"] == [1]
         assert results["mutation"]["lost"] == [0]
         assert len(results["mutation"]["outputs"]) == len(cases)
+
+
+def test_local_edits_accumulate_without_changing_the_decoder() -> None:
+    from autonomous_discovery.revision_evaluation import edit_search
+    from autonomous_discovery.revision_trial import batch
+
+    # One edit cannot cover both a missing residue and the four-term case.
+    cases = [Case("permutation", (0,2,1,4,5,3,7,8,9,6)), Case("shifted",(1,0))]
+    rounds = edit_search(batch(cases,64))
+    assert len(rounds) == 2
+    assert all(len(r["proposals"]) == 6 for r in rounds)
+    assert rounds[0]["winner"]["counts"]["exact"] == 1
+    assert rounds[1]["winner"]["counts"]["exact"] == 2
+    assert rounds[1]["parent"] == rounds[0]["winner"]["program"]
