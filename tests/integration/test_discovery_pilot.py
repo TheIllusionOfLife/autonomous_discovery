@@ -194,3 +194,31 @@ def test_periodic_scoring_bound(project: Path, tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "sorryAx" not in result.stdout and f"'{name}'" in result.stdout
+
+
+def test_active_probe_bounds(tmp_path: Path) -> None:
+    """Check both sharp bounds and tie the Lean upper certificates to Python."""
+    from autonomous_discovery.proof_engine.refutation import ALL, PANEL, fixed, pulse, run
+
+    root = ProjectConfig().lean_project_dir
+    names = ["adaptiveUpper", "adaptiveLower", "fixedUpper", "fixedLower"]
+    source = (root / "ActiveProbe.lean").read_text()
+    checks = tmp_path / "CheckProbes.lean"
+    with checks.open("w") as f:
+        f.write(source + "\nopen ActiveProbe\n")
+        for name in names:
+            f.write(f"#print axioms ActiveProbe.{name}\n")
+        f.write(f"example : panel = {list(PANEL)} := by decide\n")
+        f.write(f"example : fixed = {list(fixed(10))} := by decide\n")
+        for i in ALL:
+            path = [n for n, _ in run((), lambda n: pulse(i, n), "adaptive", 5).trace]
+            f.write(f"example : tree.path {PANEL[i]} = {path} := by decide\n")
+    result = subprocess.run(
+        ["lake", "env", "lean", "-DwarningAsError=true", str(checks)],
+        cwd=root,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "sorryAx" not in result.stdout
+    assert all(f"'ActiveProbe.{n}'" in result.stdout for n in names)
