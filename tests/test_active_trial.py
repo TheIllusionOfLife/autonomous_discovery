@@ -1,6 +1,7 @@
 """The measurement interface never supplies cycle factors to the search."""
 
 import pytest
+
 from autonomous_discovery.active_trial import (
     cohorts,
     experiment,
@@ -8,7 +9,6 @@ from autonomous_discovery.active_trial import (
     measurement,
     proposals,
 )
-
 from autonomous_discovery.blind_trial import Case, measure
 from autonomous_discovery.proof_engine.active_arithmetic import build, design
 

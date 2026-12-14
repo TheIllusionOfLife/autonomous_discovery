@@ -2,9 +2,8 @@
 
 from collections import Counter
 
-from autonomous_discovery.doubled_trial import check, library, population
-
 from autonomous_discovery.active_trial import cohorts
+from autonomous_discovery.doubled_trial import check, library, population
 from autonomous_discovery.proof_engine.active_arithmetic import design, search
 
 
