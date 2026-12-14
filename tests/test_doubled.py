@@ -42,3 +42,17 @@ def test_independent_all_length_check_on_both_old_exceptions() -> None:
         assert row["active"]["status"] == "exact"
         assert len(row["active"]["trace"]) <= 8
         assert len(row["fixed"]["trace"]) == 8
+
+
+def test_fixed_bound_checks_every_length_and_rejects_broken_certificates() -> None:
+    import pytest
+
+    from autonomous_discovery.fixed_bound import PAIRS, POINTS, verify
+
+    assert verify(POINTS, PAIRS) == (17, 49, 3)
+    with pytest.raises(ValueError):
+        verify(POINTS[:-1], PAIRS)
+    with pytest.raises(ValueError):
+        verify(POINTS, PAIRS[:-1])
+    with pytest.raises(ValueError):
+        verify(POINTS, [*PAIRS, PAIRS[0]])
