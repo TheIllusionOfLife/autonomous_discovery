@@ -166,7 +166,14 @@ def propose(message: str, seed: int) -> dict:
             "think": False,
             "stream": False,
             "format": schema,
-            "options": {"seed": seed, "num_ctx": 8192, "num_predict": 768, "temperature": 0.7},
+            "options": {
+                "seed": seed,
+                "num_gpu": 26,
+                "num_batch": 64,
+                "num_ctx": 8192,
+                "num_predict": 768,
+                "temperature": 0.7,
+            },
         },
     )
     response.raise_for_status()
@@ -180,7 +187,19 @@ def propose(message: str, seed: int) -> dict:
     }
 
 
-def develop(data: list[Example], replay: dict | None = None) -> dict:
+def checkpoint(path: Path, index: int, arm: str, seed: int, message: str) -> dict | None:
+    if not path.exists():
+        return None
+    lines = path.read_text().splitlines()
+    if index == len(lines):
+        return None
+    saved = json.loads(lines[index])
+    if (saved["arm"], saved["seed"], saved["prompt"]) != (arm, seed, message):
+        raise ValueError("Checkpoint does not match reconstructed prompt")
+    return saved["response"]
+
+
+def develop(data: list[Example], replay: dict | None = None, log: Path | None = None) -> dict:
     baseline = fit_all(BASE, data)
     histories = {arm: [baseline] for arm in ARMS}
     calls = []
@@ -191,7 +210,17 @@ def develop(data: list[Example], replay: dict | None = None) -> dict:
             message = prompt(history, examples)
             seed = 20261214 + i
             if replay is None:
-                response = propose(message, seed)
+                response = checkpoint(log, len(calls), arm, seed, message) if log else None
+                if response is None:
+                    response = propose(message, seed)
+                    if log:
+                        with log.open("a") as stream:
+                            print(
+                                json.dumps(
+                                    dict(arm=arm, seed=seed, prompt=message, response=response)
+                                ),
+                                file=stream,
+                            )
             else:
                 saved = replay["calls"][len(calls)]
                 if (saved["arm"], saved["prompt"], saved["seed"]) != (arm, message, seed):
@@ -225,7 +254,11 @@ def pilot_cases() -> list[Case]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--replay", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", type=Path)
+    mode.add_argument(
+        "--checkpoint", type=Path, help="Directory for resumable model-specific calls"
+    )
     args = parser.parse_args()
     replay = json.loads(args.replay.read_text()) if args.replay else None
     if replay is None:
@@ -233,7 +266,11 @@ def main() -> None:
         digest = next(m["digest"] for m in tags["models"] if m["name"] == MODEL)
     else:
         digest = replay["model_digest"]
-    trace = develop(batch(pilot_cases(), 64), replay)
+    log = None
+    if args.checkpoint:
+        args.checkpoint.mkdir(exist_ok=True, parents=True)
+        log = args.checkpoint / f"{digest}.jsonl"
+    trace = develop(batch(pilot_cases(), 64), replay, log)
     trace.update(model=MODEL, model_digest=digest, pilot=PILOT)
     raw = json.dumps(trace, indent=2, sort_keys=True) + "\n"
     path = ProjectConfig().data_processed_dir / "revision" / sha256(raw.encode()).hexdigest()[:16]
