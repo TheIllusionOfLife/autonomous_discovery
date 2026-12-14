@@ -24,10 +24,7 @@ def test_complete_complement_excludes_old_systems_and_old_permutation_types() ->
 
 def test_pair_coverage_is_exact_and_uses_no_hidden_labels() -> None:
     # Greedy picks 1 first but misses one error. A global pair covers all six.
-    errors = [
-        Failure((), frozenset(w))
-        for w in [(1, 2), (1, 2), (1, 3), (1, 3), (2,), (3,)]
-    ]
+    errors = [Failure((), frozenset(w)) for w in [(1, 2), (1, 2), (1, 3), (1, 3), (2,), (3,)]]
     assert audit_pair(errors, (), (1, 2, 3, 4)) == (2, 3)
     assert audit_pair(errors, (), (1, 3, 4)) == (1, 3)
     assert audit_pair(errors, ((7, 1),), (1, 2, 3, 4)) == (2, 3)
