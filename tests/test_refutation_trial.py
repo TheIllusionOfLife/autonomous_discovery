@@ -42,3 +42,24 @@ def test_audit_catches_unmodelled_period_and_reports_true_query_cost() -> None:
     assert stats["consecutive"]["counts"] == {"exact": 1, "rejected": 1}
     assert stats["fixed"]["queries"] == stats["singles"]["queries"] == 10
     assert stats["fixed10"]["queries"] == 20
+
+
+def test_continuation_learns_one_repeatable_extension_and_never_reuses_stress() -> None:
+    from autonomous_discovery.refutation_trial import cohorts, continuation, learn
+
+    dev = cohorts()["stress"]
+    new = continuation(dev)
+    assert not set(dev).intersection(new)
+    assert len(set(new)) == len(new) == 3968
+    assert learn([(5003, 17), (5003, 17)]) == (5003, 17)
+    import pytest
+
+    with pytest.raises(ValueError):
+        learn([(5003, 17), (5004, 17)])
+    small = [Case("permutation", (1, 0))]
+    from autonomous_discovery.refutation_trial import evaluate
+
+    row = evaluate(small, (5003, 17))["summary"]
+    assert row["extended"]["queries"] == 5
+    assert row["adaptive"]["queries"] == 4
+    assert row["extended"]["counts"] == {"exact": 1}

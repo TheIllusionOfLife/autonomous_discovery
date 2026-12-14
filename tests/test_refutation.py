@@ -75,3 +75,25 @@ def test_prefix_extension_is_exact_or_abstains() -> None:
         rule = recover_prefix(values)
         assert [predict(rule, n) for n in range(1, 257)] == values
     assert recover_prefix([1, 0] * 128) is None
+
+
+def test_new_pulse_only_refines_the_old_zero_branch() -> None:
+    from autonomous_discovery.proof_engine.refutation import extend
+
+    calls = []
+
+    def probe(n: int) -> int:
+        calls.append(n)
+        return 17
+
+    base = run((), lambda n: 0, "adaptive", 5)
+    new = extend(base, (5003, 17), probe)
+    assert new.rule == ((Atom(5003, (0,)), 17),)
+    assert len(new.trace) == 5
+    other = run((), lambda n: 11 if n % 2047 == 0 else 0, "adaptive", 5)
+    assert extend(other, (5003, 17), probe) == other
+    assert calls == [5003]
+    assert extend(base, (5003, 17), lambda n: 0).rule == ()
+    assert extend(base, (5003, 17), lambda n: 16).rule is None
+    with pytest.raises(ValueError):
+        extend(base, (1023, 10), probe)
