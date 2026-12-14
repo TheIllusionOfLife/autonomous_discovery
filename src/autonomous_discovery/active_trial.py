@@ -25,6 +25,7 @@ from autonomous_discovery.proof_engine.active_arithmetic import (
     search,
 )
 from autonomous_discovery.proof_engine.arithmetic import PREFIX, enumerate_tables
+from autonomous_discovery.proof_engine.nullity_search import nullity
 from autonomous_discovery.proof_engine.refutation import recover_prefix
 from autonomous_discovery.proof_engine.revision import Atom, Rule, first_error, predict
 from autonomous_discovery.revision_evaluation import held_out
@@ -50,12 +51,6 @@ def cohorts() -> dict[str, list[Case]]:
     return dict(dev=dev, same=sample(14), larger=sample(15))
 
 
-def _rem(a: int, b: int) -> int:
-    while a and a.bit_length() >= b.bit_length():
-        a ^= b << (a.bit_length() - b.bit_length())
-    return a
-
-
 def measurement(case: Case, n: int) -> int:
     """Nullity of cyclic convolution equals deg gcd(f, X^n+1) over GF(2).
 
@@ -65,14 +60,7 @@ def measurement(case: Case, n: int) -> int:
     if case.family != "ring" or not 1 <= n <= LIMIT:
         raise ValueError("Invalid measurement")
     f = sum(1 << i for i in case.system)
-    p = 1
-    for bit in bin(n)[2:]:
-        square = sum(1 << (2 * i) for i in range(p.bit_length()) if p >> i & 1)
-        p = _rem(square << int(bit), f)
-    p ^= 1
-    while p:
-        f, p = p, _rem(f, p)
-    return f.bit_length() - 1
+    return nullity(f, n)
 
 
 def _cycle(case: Case) -> tuple[int, ...]:
