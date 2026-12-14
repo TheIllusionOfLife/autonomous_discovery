@@ -37,6 +37,44 @@ def control_sources() -> list[str]:
     return sources
 
 
+def edit_search(data: list[Example]) -> list[dict]:
+    """Exploratory comparator: double one bound or compose one arithmetic operation."""
+
+    def render(terms: int, weight: int, size: int, features: tuple[str, ...]) -> str:
+        lists = ", ".join(f"[{x} % d == 0 for d in range(1, {size + 1})]" for x in features)
+        return f"sum_of({terms}, {weight}, {lists})"
+
+    state = (3, 12, 16, ("n",))
+    if render(*state) != BASE:
+        raise ValueError("Edit seed differs from baseline")
+    parent = fit_all(BASE, data)
+    rounds = []
+    for _ in range(2):
+        k, w, size, features = state
+        variants = [
+            (k * 2, w, size, features),
+            (k, w * 2, size, features),
+            (k, w, size * 2, features),
+            *(
+                (k, w, size, features + (f"({features[-1]} {op})",))
+                for op in ("+ 1", "- 1", "* 2")
+            ),
+        ]
+        proposals = [fit_all(render(*v), data) for v in variants]
+        winner = select([parent, *proposals])
+        rounds.append(
+            dict(
+                parent=parent.source,
+                proposals=[p.summary() for p in proposals],
+                winner=winner.summary(),
+            )
+        )
+        if winner is not parent:
+            state = variants[proposals.index(winner)]
+        parent = winner
+    return rounds
+
+
 def frozen_sources(records: dict[str, list[str]], dev: list[Case]) -> dict[str, str]:
     if set(records) != set(ARMS) or not all(
         isinstance(v, list) and len(v) == WIDTH * ROUNDS and all(isinstance(s, str) for s in v)
@@ -51,6 +89,7 @@ def frozen_sources(records: dict[str, list[str]], dev: list[Case]) -> dict[str, 
         frozen[arm] = select(history).source
         if arm in ARMS:
             frozen[arm + "_first"] = select(history[: WIDTH + 1]).source
+    frozen["edits"] = edit_search(data)[-1]["winner"]["program"]
     return frozen
 
 

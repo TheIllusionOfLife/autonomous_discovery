@@ -51,8 +51,8 @@ def test_local_edits_accumulate_without_changing_the_decoder() -> None:
     from autonomous_discovery.revision_trial import batch
 
     # One edit cannot cover both a missing residue and the four-term case.
-    cases = [Case("permutation", (0,2,1,4,5,3,7,8,9,6)), Case("shifted",(1,0))]
-    rounds = edit_search(batch(cases,64))
+    cases = [Case("permutation", (0, 2, 1, 4, 5, 3, 7, 8, 9, 6)), Case("shifted", (1, 0))]
+    rounds = edit_search(batch(cases, 64))
     assert len(rounds) == 2
     assert all(len(r["proposals"]) == 6 for r in rounds)
     assert rounds[0]["winner"]["counts"]["exact"] == 1
