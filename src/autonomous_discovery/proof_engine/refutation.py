@@ -17,7 +17,7 @@ PANEL = ((0, 0),) + tuple(
     (d, k) for k in range(1, 13) for d in range(PREFIX + 1, 2**k) if (2**k - 1) % d == 0
 )
 ALL = tuple(range(len(PANEL)))
-POLICIES = ("consecutive", "shuffled", "fixed", "adaptive")
+POLICIES = ("consecutive", "shuffled", "singles", "fixed", "adaptive")
 
 
 def pulse(i: int, n: int) -> int:
@@ -56,11 +56,13 @@ def adaptive(live: tuple[int, ...]) -> tuple[int, int, int]:
 
 
 @cache
-def fixed(budget: int) -> tuple[int, ...]:
-    """Exhaust all subsets, minimizing indistinguishable pairs under a uniform prior."""
+def fixed(budget: int, singles: bool = False) -> tuple[int, ...]:
+    """Exhaust all subsets, optimizing for singleton predictions or split balance."""
 
     def cost(points: tuple[int, ...]) -> tuple[int, int, int]:
         counts = Counter(tuple(pulse(i, n) for n in points) for i in ALL)
+        if singles:
+            return -sum(x == 1 for x in counts.values()), counts[(0,) * budget], sum(points)
         return (
             sum(x * x for x in counts.values()),
             -sum(x == 1 for x in counts.values()),
@@ -96,8 +98,8 @@ def run(
     if policy not in POLICIES or not 0 <= budget <= len(MENU):
         raise ValueError("Invalid query protocol")
     schedule = ()
-    if policy == "fixed":
-        schedule = fixed(budget)
+    if policy in ("fixed", "singles"):
+        schedule = fixed(budget, policy == "singles")
     elif policy == "shuffled":
         schedule = Random(seed).sample(MENU, budget)
     elif policy == "consecutive":
