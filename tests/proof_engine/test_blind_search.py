@@ -21,10 +21,7 @@ def test_greedy_minimizes_largest_group_and_random_skips_unanimous() -> None:
     trial = lib.start()
     pool = [4, 3, 6, 1, 2, 5]
     q = trial.ask(pool, Policy.BALANCED)
-    scores = {
-        n: max(sum(row[n - 1] == k for row in lib.values) for k in range(3))
-        for n in pool
-    }
+    scores = {n: max(sum(row[n - 1] == k for row in lib.values) for k in range(3)) for n in pool}
     assert scores[q] == min(scores.values())
     trial.observe(1, 0)
     assert trial.ask([1, 5, 3, 2], Policy.SHUFFLED) == 3
