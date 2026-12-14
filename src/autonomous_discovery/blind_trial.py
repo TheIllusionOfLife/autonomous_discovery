@@ -1,11 +1,16 @@
 """Fixed-budget identification of unknown ring and permutation experiments."""
 
+import argparse
+import json
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import cache
+from hashlib import sha256
 from math import lcm
+from pathlib import Path
 from random import Random
 
+from autonomous_discovery.config import ProjectConfig
 from autonomous_discovery.proof_engine.blind_search import Decision, Law, Library, Policy
 
 BOUND = 16
@@ -143,7 +148,7 @@ def witness(case: Case, law: Law) -> int | None:
 
 
 @cache
-def classify(case: Case) -> Law | None:
+def prefix_law(case: Case) -> Law | None:
     """Independent membership test. At n=d every smaller coefficient is known."""
     law: Law = ()
     for n in range(1, BOUND + 1):
@@ -152,9 +157,17 @@ def classify(case: Case) -> Law | None:
             return None
         if weight:
             law += ((n, weight),)
-    if len(law) > TERMS or sum(w for _, w in law) > WEIGHT or witness(case, law):
+    if len(law) > TERMS or sum(w for _, w in law) > WEIGHT:
+        return None
+    if any(truth(case, n) != predict(law, n) for n in range(BOUND + 1, HORIZON + 1)):
         return None
     return law
+
+
+@cache
+def classify(case: Case) -> Law | None:
+    law = prefix_law(case)
+    return law if law is not None and witness(case, law) is None else None
 
 
 @dataclass(frozen=True)
@@ -208,3 +221,84 @@ def evaluate(case: Case, trial: Trial) -> dict:
         if law is None
         else sum(truth(case, n) != predict(law, n) for n in range(HORIZON + 1, END + 1)),
     }
+
+
+def record(cases: list[Case], lib: Library, seed: int) -> list[dict]:
+    """Freeze all transcripts before scoring. Pair permutations with shifted controls."""
+    rng = Random(seed)
+    schedules: dict[tuple[int, ...], int] = {}
+    frozen = []
+    for case in cases:
+        schedule = schedules.setdefault(case.system, rng.getrandbits(128))
+        frozen.append({p: play(lib, case, p, schedule) for p in Policy})
+    audit(cases)
+    rows = []
+    for case, trials in zip(cases, frozen, strict=True):
+        rows.append(
+            {
+                "case": asdict(case),
+                "cycles": spectrum(case),
+                "prefix": prefix_law(case),
+                "correct": classify(case),
+                "trials": {p: asdict(t) for p, t in trials.items()},
+                "scores": {p: evaluate(case, t) for p, t in trials.items()},
+            }
+        )
+    return rows
+
+
+def summarize(rows: list[dict]) -> dict:
+    results = {}
+    for family in sorted({r["case"]["family"] for r in rows}):
+        group = [r for r in rows if r["case"]["family"] == family]
+        results[family] = {}
+        for p in Policy:
+            scores = [r["scores"][p] for r in group]
+            results[family][p] = {
+                "cases": len(group),
+                "supported": sum(s["supported"] for s in scores),
+                "invisible": sum(r["prefix"] is not None and r["correct"] is None for r in group),
+                "measurements": sum(
+                    len(r["trials"][p]["queries"]) + len(r["trials"][p]["audit"]) for r in group
+                ),
+                "before": dict(Counter(s["before"] for s in scores)),
+                "after": dict(Counter(s["after"] for s in scores)),
+                "wrong_beyond_window": sum(
+                    s["after"] == "wrong" and s["witness"] > HORIZON for s in scores
+                ),
+            }
+    return results
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", required=True, help="Public seed, originally the frozen Git SHA")
+    seed = parser.parse_args().seed
+    metadata = protocol()
+    sources = [Path(__file__), Path(__file__).parent / "proof_engine" / "blind_search.py"]
+    hashes = {path.name: sha256(path.read_bytes()).hexdigest() for path in sources}
+    lib = Library(**metadata["grammar"])
+    rng = Random(seed)
+    cases = draw(rng.getrandbits(128))
+    rows = record(cases, lib, rng.getrandbits(128))
+    summary = summarize(rows)
+    report = dict(
+        seed=seed,
+        sources=hashes,
+        protocol=metadata,
+        hypotheses=len(lib.laws),
+        summary=summary,
+        records=rows,
+    )
+    raw = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    digest = sha256(raw.encode()).hexdigest()[:16]
+    folder = ProjectConfig().data_processed_dir / "blind_trial" / digest
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "trial.json"
+    path.write_text(raw)
+    print(path)
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()
