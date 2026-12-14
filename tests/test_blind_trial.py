@@ -76,3 +76,31 @@ def test_independent_count_matches_direct_ranks_on_small_random_systems() -> Non
         case = Case("ring", taps)
         for n in (1, 2, 7, 16, 63, 129):
             assert truth(case, n) == measure(case, n)
+
+
+def test_recording_preserves_decisions_and_every_denominator() -> None:
+    from autonomous_discovery.blind_trial import record, summarize
+
+    # All groups are scored even if no proposal survives.
+    cases = [Case("ring", (0, 1, 2)), Case("permutation", (1, 0)), Case("shifted", (1, 0))]
+    lib = Library(3, 3, 2, 64)
+    rows = record(cases, lib, 77)
+    assert record(cases, lib, 77) == rows
+    assert len(rows) == len(cases)
+    assert rows[1]["trials"]["ordered"]["audit"] == rows[2]["trials"]["ordered"]["audit"]
+    summaries = summarize(rows)
+    for group in summaries.values():
+        for policy in Policy:
+            block = group[policy]
+            assert sum(block["after"].values()) == sum(block["before"].values()) == 1
+    assert summaries["shifted"]["balanced"]["after"]["rejected"] == 1
+    assert summaries["permutation"]["balanced"]["after"]["exact"] == 1
+
+
+def test_long_cycle_cannot_be_detected_from_the_permitted_window() -> None:
+    from autonomous_discovery.blind_trial import prefix_law
+
+    long = Case("permutation", tuple(range(1, 67)) + (0,))
+    assert prefix_law(long) == ()
+    assert classify(long) is None
+    assert prefix_law(Case("shifted", (1, 0))) is None
