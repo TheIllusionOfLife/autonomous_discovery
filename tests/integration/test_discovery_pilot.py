@@ -198,10 +198,11 @@ def test_periodic_scoring_bound(project: Path, tmp_path: Path) -> None:
 
 def test_active_probe_bounds(tmp_path: Path) -> None:
     """Check both sharp bounds and tie the Lean upper certificates to Python."""
-    from autonomous_discovery.proof_engine.refutation import ALL, PANEL, fixed, pulse, run
+    from autonomous_discovery.proof_engine.refutation import ALL, PANEL, extend, fixed, pulse, run
 
     root = ProjectConfig().lean_project_dir
     names = ["adaptiveUpper", "adaptiveLower", "fixedUpper", "fixedLower"]
+    names += ["hiddenUntilPeriod", "extendedUpper"]
     source = (root / "ActiveProbe.lean").read_text()
     checks = tmp_path / "CheckProbes.lean"
     with checks.open("w") as f:
@@ -213,6 +214,14 @@ def test_active_probe_bounds(tmp_path: Path) -> None:
         for i in ALL:
             path = [n for n, _ in run((), lambda n: pulse(i, n), "adaptive", 5).trace]
             f.write(f"example : tree.path {PANEL[i]} = {path} := by decide\n")
+        for d, w in (*PANEL, (8191, 13)):
+
+            def observe(n: int) -> int:
+                return w if d and n % d == 0 else 0
+
+            actual = extend(run((), observe, "adaptive", 5), (8191, 13), observe)
+            path = [n for n, _ in actual.trace]
+            f.write(f"example : extended.path {(d, w)} = {path} := by decide\n")
     result = subprocess.run(
         ["lake", "env", "lean", "-DwarningAsError=true", str(checks)],
         cwd=root,
