@@ -11,7 +11,7 @@ from random import Random
 from autonomous_discovery.audit_transfer import _partitions
 from autonomous_discovery.blind_trial import Case
 from autonomous_discovery.config import ProjectConfig
-from autonomous_discovery.proof_engine.revision import BASE
+from autonomous_discovery.proof_engine.revision import BASE, Dictionary, compile_program, predict
 from autonomous_discovery.revision_trial import (
     ARMS,
     ROUNDS,
@@ -22,6 +22,8 @@ from autonomous_discovery.revision_trial import (
     pilot_cases,
     select,
 )
+
+WIDER = "sum_of(12, 12, [n % d == 0 for d in range(1, 257)])"
 
 
 def control_sources() -> list[str]:
@@ -37,7 +39,21 @@ def control_sources() -> list[str]:
     return sources
 
 
-def edit_search(data: list[Example]) -> list[dict]:
+def counterexample_bound(parent: str, data: list[Example], size: int) -> int:
+    """Fit on 64 measurements. Suggest the latest first mismatch in the remaining data."""
+    decoder = Dictionary(compile_program(parent), 64)
+    first = []
+    for row in data:
+        rule = decoder.fit(row.values[:64])
+        if rule is not None:
+            for n, y in enumerate(row.values[64:], 65):
+                if predict(rule, n) != y:
+                    first.append(n)
+                    break
+    return max((n for n in first if n > size), default=size * 2)
+
+
+def edit_search(data: list[Example], *, generations: int = 2, guided: bool = False) -> list[dict]:
     """Exploratory comparator: double one bound or compose one arithmetic operation."""
 
     def render(terms: int, weight: int, size: int, features: tuple[str, ...]) -> str:
@@ -49,12 +65,13 @@ def edit_search(data: list[Example]) -> list[dict]:
         raise ValueError("Edit seed differs from baseline")
     parent = fit_all(BASE, data)
     rounds = []
-    for _ in range(2):
+    for _ in range(generations):
         k, w, size, features = state
+        growth = counterexample_bound(parent.source, data, size) if guided else size * 2
         variants = [
             (k * 2, w, size, features),
             (k, w * 2, size, features),
-            (k, w, size * 2, features),
+            (k, w, growth, features),
             *(
                 (k, w, size, features + (f"({features[-1]} {op})",))
                 for op in ("+ 1", "- 1", "* 2")
@@ -83,7 +100,7 @@ def frozen_sources(records: dict[str, list[str]], dev: list[Case]) -> dict[str, 
         raise ValueError("Incomplete proposal collection")
     data = batch(dev, 64)
     baseline = fit_all(BASE, data)
-    frozen = {"original": BASE, "wider": "sum_of(12, 12, [n % d == 0 for d in range(1, 257)])"}
+    frozen = {"original": BASE, "wider": WIDER}
     for arm, proposals in {**records, "random": control_sources()}.items():
         history = [baseline] + [fit_all(p, data) for p in proposals]
         frozen[arm] = select(history).source
@@ -93,13 +110,13 @@ def frozen_sources(records: dict[str, list[str]], dev: list[Case]) -> dict[str, 
     return frozen
 
 
-def held_out() -> list[Case]:
-    """All binary stencils of order ten and all nonidentity cycle types on eleven labels."""
+def held_out(*, order: int = 10, labels: int = 11) -> list[Case]:
+    """All binary stencils and nonidentity cycle types at the specified sizes."""
     cases = [
-        Case("ring", (0, *(j for j in range(1, 10) if mask & (1 << (j - 1))), 10))
-        for mask in range(512)
+        Case("ring", (0, *(j for j in range(1, order) if mask & (1 << (j - 1))), order))
+        for mask in range(1 << (order - 1))
     ]
-    for lengths in _partitions(11):
+    for lengths in _partitions(labels):
         if max(lengths) == 1:
             continue
         perm = []
@@ -147,19 +164,30 @@ def exam(frozen: dict[str, str], cases: list[Case]) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("proposals", type=Path, help="JSON mapping each arm to 12 program strings")
-    args = parser.parse_args()
-    raw = args.proposals.read_bytes()
-    frozen = frozen_sources(json.loads(raw), pilot_cases())
-    print(json.dumps(frozen, indent=2), flush=True)
-    cases = held_out()
-    results = exam(frozen, cases)
-    report = dict(
-        proposals=sha256(raw).hexdigest(),
-        frozen=frozen,
-        cases=[asdict(c) for c in cases],
-        results=results,
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "proposals", type=Path, nargs="?", help="JSON mapping each arm to 12 programs"
     )
+    mode.add_argument("--follow-up", action="store_true")
+    args = parser.parse_args()
+    dev = pilot_cases()
+    if args.follow_up:
+        data = batch(dev, 256)
+        histories = {
+            k: edit_search(data, generations=3, guided=k == "guided") for k in ("double", "guided")
+        }
+        frozen = {"original": BASE, "wider": WIDER}
+        frozen.update({k: h[-1]["winner"]["program"] for k, h in histories.items()})
+        cases = held_out(order=11, labels=10)
+        metadata = {"histories": histories}
+    else:
+        raw = args.proposals.read_bytes()
+        frozen = frozen_sources(json.loads(raw), dev)
+        cases = held_out()
+        metadata = {"proposals": sha256(raw).hexdigest()}
+    print(json.dumps(frozen, indent=2), flush=True)
+    results = exam(frozen, cases)
+    report = dict(**metadata, frozen=frozen, cases=[asdict(c) for c in cases], results=results)
     payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
     out = (
         ProjectConfig().data_processed_dir / "revision" / sha256(payload.encode()).hexdigest()[:16]
