@@ -26,13 +26,21 @@ open Tree
 
 def split (n : Nat) (yes no : Tree) := ask n fun v => if v = 0 then no else yes
 
-def tree : Tree :=
+private def plan (fallback : Tree) : Tree :=
   split 4095
     (split 819 (split 273 (leaf (273,12)) (leaf (819,12)))
       (split 1365 (split 455 (leaf (455,12)) (leaf (1365,12)))
         (split 315 (leaf (315,12)) (split 585 (leaf (585,12)) (leaf (4095,12))))))
     (split 1023 (split 341 (leaf (341,10)) (leaf (1023,10)))
-      (split 511 (leaf (511,9)) (split 2047 (leaf (2047,11)) (leaf (0,0)))))
+      (split 511 (leaf (511,9)) (split 2047 (leaf (2047,11)) fallback)))
+
+def tree : Tree := plan (leaf (0,0))
+
+def extended : Tree := plan (split 8191 (leaf (8191,13)) (leaf (0,0)))
+
+theorem extendedUpper : ∀ a ∈ (8191,13) :: panel, extended.guess a = a ∧
+    (extended.path a).length ≤ 5 ∧
+    ∀ n ∈ extended.path a, 256 < n ∧ n ≤ 8191 := by decide
 
 def fixed := [315, 341, 455, 511, 585, 819, 1023, 1365, 2047, 4095]
 
@@ -53,6 +61,17 @@ private theorem distinguishes (t : Tree) (a b : Law) (h : t.guess a ≠ t.guess 
       obtain ⟨m,hm,ne⟩ := ih _ h
       exact ⟨m, List.mem_cons_of_mem _ hm, ne⟩
     · exact ⟨n, by simp [path], e⟩
+
+/-- No adaptive strategy can tell the two laws apart without reaching the period. -/
+theorem hiddenUntilPeriod (t : Tree) (d w : Nat)
+    (short : ∀ n ∈ t.path (0,0), 0 < n ∧ n < d) :
+    t.guess (0,0) = t.guess (d,w) := by
+  apply Classical.byContradiction
+  intro diff
+  obtain ⟨n,hn,ne⟩ := distinguishes t _ _ diff
+  obtain ⟨pos,lt⟩ := short n hn
+  have h : ¬ d ∣ n := fun hd => Nat.not_le_of_lt lt (Nat.le_of_dvd pos hd)
+  simp [pulse, h] at ne
 
 abbrev Pair := Law × Law
 
