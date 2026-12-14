@@ -91,8 +91,8 @@ def test_replaying_another_model_preserves_identity_and_refuses_relabelling() ->
     from autonomous_discovery.revision_trial import resolve_model
 
     trace = {"model": "gemma4:26b"}
-    assert resolve_model(None,trace) == "gemma4:26b"
-    assert resolve_model(None,None) == "gemma4:e4b"
-    assert resolve_model("gemma4:26b",None) == "gemma4:26b"
+    assert resolve_model(None, trace) == "gemma4:26b"
+    assert resolve_model(None, None) == "gemma4:e4b"
+    assert resolve_model("gemma4:26b", None) == "gemma4:26b"
     with pytest.raises(ValueError):
-        resolve_model("gemma4:e4b",trace)
+        resolve_model("gemma4:e4b", trace)

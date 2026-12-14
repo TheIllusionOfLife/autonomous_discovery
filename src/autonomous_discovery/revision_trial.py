@@ -141,7 +141,15 @@ History:
     )
 
 
-def propose(message: str, seed: int) -> dict:
+def resolve_model(requested: str | None, replay: dict | None) -> str:
+    if replay is not None:
+        if requested and requested != replay["model"]:
+            raise ValueError("Cannot relabel recorded proposals")
+        return replay["model"]
+    return requested or MODEL
+
+
+def propose(message: str, seed: int, model: str) -> dict:
     schema = {
         "type": "object",
         "properties": {
@@ -161,7 +169,7 @@ def propose(message: str, seed: int) -> dict:
         timeout=None,
         trust_env=False,
         json={
-            "model": MODEL,
+            "model": model,
             "messages": [{"role": "user", "content": message}],
             "think": False,
             "stream": False,
@@ -169,6 +177,7 @@ def propose(message: str, seed: int) -> dict:
             "options": {
                 "seed": seed,
                 "num_batch": 64,
+                **({"num_gpu": 24} if model == "gemma4:26b" else {}),
                 "num_ctx": 8192,
                 "num_predict": 768,
                 "temperature": 0.7,
@@ -198,7 +207,9 @@ def checkpoint(path: Path, index: int, arm: str, seed: int, message: str) -> dic
     return saved["response"]
 
 
-def develop(data: list[Example], replay: dict | None = None, log: Path | None = None) -> dict:
+def develop(
+    data: list[Example], replay: dict | None = None, log: Path | None = None, model: str = MODEL
+) -> dict:
     baseline = fit_all(BASE, data)
     histories = {arm: [baseline] for arm in ARMS}
     calls = []
@@ -211,7 +222,7 @@ def develop(data: list[Example], replay: dict | None = None, log: Path | None = 
             if replay is None:
                 response = checkpoint(log, len(calls), arm, seed, message) if log else None
                 if response is None:
-                    response = propose(message, seed)
+                    response = propose(message, seed, model)
                     if log:
                         with log.open("a") as stream:
                             print(
@@ -272,6 +283,7 @@ def pilot_cases() -> list[Case]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", choices=(MODEL, "gemma4:26b"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", type=Path)
     mode.add_argument(
@@ -279,17 +291,18 @@ def main() -> None:
     )
     args = parser.parse_args()
     replay = json.loads(args.replay.read_text()) if args.replay else None
+    model = resolve_model(args.model, replay)
     if replay is None:
         tags = httpx.get(HOST + "/api/tags", trust_env=False).raise_for_status().json()
-        digest = next(m["digest"] for m in tags["models"] if m["name"] == MODEL)
+        digest = next(m["digest"] for m in tags["models"] if m["name"] == model)
     else:
         digest = replay["model_digest"]
     log = None
     if args.checkpoint:
         args.checkpoint.mkdir(exist_ok=True, parents=True)
         log = args.checkpoint / f"{digest}.jsonl"
-    trace = develop(batch(pilot_cases(), 64), replay, log)
-    trace.update(model=MODEL, model_digest=digest, pilot=PILOT)
+    trace = develop(batch(pilot_cases(), 64), replay, log, model)
+    trace.update(model=model, model_digest=digest, pilot=PILOT)
     raw = json.dumps(trace, indent=2, sort_keys=True) + "\n"
     path = ProjectConfig().data_processed_dir / "revision" / sha256(raw.encode()).hexdigest()[:16]
     path.mkdir(parents=True, exist_ok=True)
