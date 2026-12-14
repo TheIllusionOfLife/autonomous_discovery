@@ -1,0 +1,28 @@
+import pytest
+
+from autonomous_discovery.nullity_trial import (
+    census,
+    fixed_witnesses,
+    verify_packing,
+)
+
+
+def test_fixed_certificate_counts_distinct_witness_pairs() -> None:
+    # Exact multiplicative order ensures both pulses are realizable.
+    for m in (15, 24, 32, 48, 60):
+        pairs = fixed_witnesses(m)
+        assert verify_packing(m, pairs) == len(pairs) > 0
+        with pytest.raises(ValueError):
+            verify_packing(m, [*pairs, pairs[0]])
+    with pytest.raises(ValueError):
+        verify_packing(15, [(4, 5)])  # the second order must still have degree 4
+
+
+def test_complete_census_checks_constant_and_loose_degree_ceiling() -> None:
+    report = census(7)
+    assert report["tested"] == 128 and report["distinct_laws"] < 128
+    assert report["budget"] == 7
+    assert report["queries"]["min"] == 4
+    assert report["queries"]["max"] <= 127
+    assert sum(report["histogram"].values()) == 128
+    assert all(0 < n < 128 for n in report["worst"]["probes"])
