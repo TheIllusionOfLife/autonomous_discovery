@@ -13,7 +13,7 @@ from autonomous_discovery.revision_trial import (
 )
 
 SHIFT = BASE.replace("n %", "(n+1) %")
-BOTH = BASE[:-1] + ", " + SHIFT[SHIFT.index("["):]
+BOTH = BASE[:-1] + ", " + SHIFT[SHIFT.index("[") :]
 
 
 def test_identical_decoder_and_examples_change_the_winner() -> None:
@@ -21,27 +21,27 @@ def test_identical_decoder_and_examples_change_the_winner() -> None:
     data = batch(cases, 64)
     base = fit_all(BASE, data)
     assert base.counts == {"exact": 1, "rejected": 1}
-    assert select([base, fit_all(SHIFT,data)]).source == BASE
-    winner = select([base, fit_all(BOTH,data), fit_all("broken", data)])
+    assert select([base, fit_all(SHIFT, data)]).source == BASE
+    winner = select([base, fit_all(BOTH, data), fit_all("broken", data)])
     assert winner.source == BOTH and winner.counts == {"exact": 2}
     assert winner == select([winner, winner])
 
 
 def test_hidden_disagreement_counted_even_if_no_training_error() -> None:
-    long = Case("permutation", tuple(range(1,67))+(0,))
-    result = fit_all(BASE, batch([long],64))
+    long = Case("permutation", tuple(range(1, 67)) + (0,))
+    result = fit_all(BASE, batch([long], 64))
     assert result.counts == {"wrong": 1}
     assert result.outcomes[0].witness == 67
     assert result.outcomes[0].rule == ()
-    assert fit_all(BASE,batch([long],128)).counts == {"rejected":1}
+    assert fit_all(BASE, batch([long], 128)).counts == {"rejected": 1}
 
 
 def test_feedback_never_contains_hidden_system_and_control_gets_only_scores() -> None:
-    data = batch([Case("shifted",(1,0))],64)
-    baseline = fit_all(BASE,data)
-    failures = feedback(baseline,data)
+    data = batch([Case("shifted", (1, 0))], 64)
+    baseline = fit_all(BASE, data)
+    failures = feedback(baseline, data)
     assert failures and "shifted" not in str(failures)
-    assert set(failures[0]) == {"values","witness","status"}
+    assert set(failures[0]) == {"values", "witness", "status"}
     control = prompt([baseline], [])
     treatment = prompt([baseline], failures)
     assert BASE in control and BASE in treatment
@@ -50,7 +50,7 @@ def test_feedback_never_contains_hidden_system_and_control_gets_only_scores() ->
 
 
 def test_reject_invalid_programs_without_rewarding_abstention() -> None:
-    data = batch([Case("ring",(0,1,3))],64)
+    data = batch([Case("ring", (0, 1, 3))], 64)
     invalid = fit_all("1/0", data)
     assert invalid.error and not invalid.outcomes
     with pytest.raises(ValueError):
