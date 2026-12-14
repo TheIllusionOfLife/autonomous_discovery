@@ -25,7 +25,7 @@ from autonomous_discovery.proof_engine.revision import (
 ROUNDS = 4
 WIDTH = 3
 ARMS = ("scores", "failures")
-MODEL = "gemma4:26b"
+MODEL = "gemma4:e4b"
 HOST = "http://127.0.0.1:11486"
 
 
@@ -168,7 +168,6 @@ def propose(message: str, seed: int) -> dict:
             "format": schema,
             "options": {
                 "seed": seed,
-                "num_gpu": 26,
                 "num_batch": 64,
                 "num_ctx": 8192,
                 "num_predict": 768,
@@ -243,6 +242,25 @@ def develop(data: list[Example], replay: dict | None = None, log: Path | None = 
     }
 
 
+def submissions(trace: dict) -> dict[str, list[str]]:
+    """Export model code alone, without derived winners or verdicts."""
+    calls = trace["calls"]
+    expected = list(ARMS) * ROUNDS
+    if [call["arm"] for call in calls] != expected:
+        raise ValueError("Incomplete or misordered trial")
+    result = {arm: [] for arm in ARMS}
+    for call in calls:
+        programs = call["response"]["reply"]["programs"]
+        if (
+            not isinstance(programs, list)
+            or len(programs) != WIDTH
+            or not all(isinstance(s, str) for s in programs)
+        ):
+            raise ValueError("Malformed model batch")
+        result[call["arm"]].extend(programs)
+    return result
+
+
 def pilot_cases() -> list[Case]:
     raw = (ProjectConfig().data_processed_dir / "blind_trial" / PILOT / "trial.json").read_bytes()
     if sha256(raw).hexdigest()[:16] != PILOT:
@@ -276,7 +294,11 @@ def main() -> None:
     path = ProjectConfig().data_processed_dir / "revision" / sha256(raw.encode()).hexdigest()[:16]
     path.mkdir(parents=True, exist_ok=True)
     (path / "development.json").write_text(raw)
+    (path / "proposals.json").write_text(
+        json.dumps(submissions(trace), indent=2, sort_keys=True) + "\n"
+    )
     print(path / "development.json")
+    print(path / "proposals.json")
 
 
 if __name__ == "__main__":
