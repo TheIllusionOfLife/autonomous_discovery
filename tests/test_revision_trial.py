@@ -70,3 +70,18 @@ def test_partial_inference_log_resumes_only_matching_history(tmp_path) -> None:
     assert checkpoint(path, 1, "failures", 1, "next") is None
     with pytest.raises(ValueError):
         checkpoint(path, 0, "scores", 1, "changed")
+
+
+def test_export_only_submitted_programs_in_original_order() -> None:
+    from autonomous_discovery.revision_trial import ARMS, ROUNDS, WIDTH, submissions
+
+    calls = [
+        {"arm": arm, "response": {"reply": {"programs": [BASE] * WIDTH}}}
+        for _ in range(ROUNDS)
+        for arm in ARMS
+    ]
+    recorded = {"calls": calls, "winners": {"scores": "not a program"}}
+    assert submissions(recorded) == {arm: [BASE] * (WIDTH * ROUNDS) for arm in ARMS}
+    calls.pop()
+    with pytest.raises(ValueError):
+        submissions(recorded)
