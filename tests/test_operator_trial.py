@@ -50,3 +50,26 @@ def test_blinded_feedback_and_replay(monkeypatch) -> None:
     assert len(seen) == 6
     with pytest.raises(ValueError):
         contest(dev, 153, True, trace)
+
+
+def test_order_audit_crosses_both_lists_without_moving_examples(monkeypatch) -> None:
+    from autonomous_discovery.operator_trial import OPTIONS, order_audit
+
+    calls = []
+
+    def ask(prompt, seed, options):
+        choices = tuple(prompt.split("Choices: ")[1].split(".")[0].split())
+        calls.append((choices, tuple(options), seed, prompt.split("Examples: ")[1]))
+        return ["+"] * 6
+
+    monkeypatch.setattr("autonomous_discovery.operator_trial.ask", ask)
+    dev = data(systems(False), range(1, 65))
+    trial = order_audit(dev)
+    assert len(calls) == len(trial) == 49
+    assert len({(a[0], b[0]) for a, b, _, _ in calls}) == 49
+    assert len({(s, x) for _, _, s, x in calls}) == 1
+    assert calls[0][:2] == (OPTIONS, OPTIONS)
+    assert order_audit(dev, trial) == trial and len(calls) == 49
+    trial[1]["schema"] = list(OPTIONS)
+    with pytest.raises(ValueError):
+        order_audit(dev, trial)
