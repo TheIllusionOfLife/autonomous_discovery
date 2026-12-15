@@ -4,7 +4,7 @@ import argparse
 import json
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
-from functools import lru_cache
+from functools import lru_cache, partial
 from hashlib import sha256
 from pathlib import Path
 from random import Random
@@ -92,7 +92,7 @@ def assess(raw: list[int], ceilings: tuple[int, ...]) -> dict:
     )
 
 
-def propose(prompt: str, seed: int) -> list:
+def propose(prompt: str, seed: int, *, model: str = MODEL) -> list:
     props = {
         key: dict(type="integer", enum=list(range(-4, 5)) if i < 6 else [0, 1])
         for i, key in enumerate(FIELDS)
@@ -105,7 +105,7 @@ def propose(prompt: str, seed: int) -> list:
         timeout=180,
         trust_env=False,
         json=dict(
-            model=MODEL,
+            model=model,
             messages=[dict(role="user", content=prompt)],
             think=False,
             stream=False,
@@ -224,6 +224,12 @@ def prove_small(raw: list[int], root: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--model",
+        choices=(MODEL, "gemma4:26b"),
+        default=MODEL,
+        help="Ollama proposer or source of replayed proposals",
+    )
     parser.add_argument("--replay", help="JSON array of 12 numeric proposals from a prior run")
     parser.add_argument("--seed", type=int, default=SEED, help="First proposal seed only")
     parser.add_argument("--panel", action="store_true", help="Use the shared transfer sample")
@@ -245,14 +251,16 @@ def main() -> None:
         return lambda _, seed: raw[(seed - args.seed) * BATCH : (seed - args.seed + 1) * BATCH]
 
     sources = dict(
-        model=batches(json.loads(args.replay)) if args.replay else propose,
+        model=batches(json.loads(args.replay))
+        if args.replay
+        else partial(propose, model=args.model),
         random=lambda *_: [
             [rng.randint(-4, 4) for _ in range(6)] + [rng.randrange(2), rng.randrange(2)]
             for _ in range(BATCH)
         ],
         simple=batches(fixed),
     )
-    report = dict(model=MODEL, seed=args.seed, train=TRAIN, searches={}, evaluations={})
+    report = dict(model=args.model, seed=args.seed, train=TRAIN, searches={}, evaluations={})
     root = ProjectConfig().data_processed_dir / "probe-policy"
     root.mkdir(parents=True, exist_ok=True)
 
