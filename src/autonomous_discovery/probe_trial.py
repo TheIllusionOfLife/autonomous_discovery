@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
 from hashlib import sha256
 from random import Random
@@ -119,7 +119,9 @@ def propose(prompt: str, seed: int) -> list:
     return [[item[k] for k in FIELDS] for item in items]
 
 
-def search(generate: Callable, ceilings: tuple[int, ...] = TRAIN, rounds: int = ROUNDS) -> dict:
+def search(
+    generate: Callable, ceilings: tuple[int, ...] = TRAIN, rounds: int = ROUNDS, seed: int = SEED
+) -> dict:
     attempts = []
     for step in range(rounds):
         prompt = (
@@ -136,7 +138,7 @@ def search(generate: Callable, ceilings: tuple[int, ...] = TRAIN, rounds: int = 
             "upper-half scans. Do not duplicate proposals. Previous results in field order "
             f"{FIELDS}: " + json.dumps(attempts)
         )
-        batch = generate(prompt, SEED + step)
+        batch = generate(prompt, seed + step)
         if not isinstance(batch, list) or len(batch) != BATCH:
             raise ValueError("Wrong batch size")
         for raw in batch:
@@ -151,11 +153,20 @@ def search(generate: Callable, ceilings: tuple[int, ...] = TRAIN, rounds: int = 
     return dict(attempts=attempts, winner=winner["policy"], score=winner["total"])
 
 
+def panel() -> Iterator[tuple[int, list[int]]]:
+    """Common exact-degree samples, independent of proposal seeds."""
+    rng = Random(SEED + 200)
+    for m in range(17, 33):
+        yield m, [(1 << m) + 2 * x + 1 for x in rng.sample(range(1 << (m - 1)), 128)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--replay", help="JSON array of 12 numeric proposals from a prior run")
+    parser.add_argument("--seed", type=int, default=SEED, help="First proposal seed only")
+    parser.add_argument("--panel", action="store_true", help="Use the shared transfer sample")
     args = parser.parse_args()
-    rng = Random(SEED)
+    rng = Random(args.seed)
     fixed = [
         [*w, d, r]
         for w in ([-1, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0])
@@ -166,7 +177,7 @@ def main() -> None:
     def batches(raw):
         if not isinstance(raw, list) or len(raw) != ROUNDS * BATCH:
             raise ValueError("Expected 12 proposals")
-        return lambda _, seed: raw[(seed - SEED) * BATCH : (seed - SEED + 1) * BATCH]
+        return lambda _, seed: raw[(seed - args.seed) * BATCH : (seed - args.seed + 1) * BATCH]
 
     sources = dict(
         model=batches(json.loads(args.replay)) if args.replay else propose,
@@ -176,7 +187,7 @@ def main() -> None:
         ],
         simple=batches(fixed),
     )
-    report = dict(model=MODEL, seed=SEED, train=TRAIN, searches={}, evaluations={})
+    report = dict(model=MODEL, seed=args.seed, train=TRAIN, searches={}, evaluations={})
     root = ProjectConfig().data_processed_dir / "probe-policy"
     root.mkdir(parents=True, exist_ok=True)
 
@@ -187,17 +198,22 @@ def main() -> None:
         print(path, flush=True)
 
     for name, source in sources.items():
-        record = search(source)
+        record = search(source, seed=args.seed)
         report["searches"][name] = record
         print(name, record["winner"], record["score"], flush=True)
     save()
     winners = {name: s["winner"] for name, s in report["searches"].items()}
     held = Random(SEED + 100)
-    for m, inputs in (
-        (15, range(1, 1 << 16, 2)),
-        (16, range((1 << 16) + 1, 1 << 17, 2)),
-        (60, [(held.getrandbits(60) << 1) | 1 for _ in range(256)]),
-    ):
+    cases = (
+        panel()
+        if args.panel
+        else (
+            (15, range(1, 1 << 16, 2)),
+            (16, range((1 << 16) + 1, 1 << 17, 2)),
+            (60, [(held.getrandbits(60) << 1) | 1 for _ in range(256)]),
+        )
+    )
+    for m, inputs in cases:
         rows = compare(winners, m, inputs)
         report["evaluations"][m] = rows
         print(
@@ -205,7 +221,7 @@ def main() -> None:
             {key: (r["total"] / r["tested"], r["worst"], r["losses"]) for key, r in rows.items()},
             flush=True,
         )
-        save()
+    save()
 
 
 if __name__ == "__main__":
