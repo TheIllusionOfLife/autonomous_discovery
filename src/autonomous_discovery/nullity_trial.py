@@ -71,7 +71,7 @@ def fixed_witnesses(m: int) -> list[Pair]:
     return selected
 
 
-def adaptive_upper(m: int) -> int:
+def adaptive_upper(m: int, *, prune: bool = False) -> int:
     """Maximize a conservative query charge over all feasible degree allocations.
 
     One distinct odd order of degree k costs k*t degree units, where t is
@@ -82,7 +82,7 @@ def adaptive_upper(m: int) -> int:
     if not 1 <= m <= 60:
         raise ValueError("The finite bound checker supports degrees 1 through 60")
     counts: dict[int, int] = {}
-    best = [0] * (m + 1)
+    groups: dict[int, list[int]] = {}
     for k in range(1, m + 1):
         primes = factors((1 << k) - 1)
         total = prod(e + 1 for e in Counter(primes).values())
@@ -91,16 +91,27 @@ def adaptive_upper(m: int) -> int:
         # strip multiplier. Failed tests repeat at most once per distinct
         # prime of k because equal primes are adjacent and probes are cached.
         multiplier = m // (2 * k) + 1
-        setup = len(factors(multiplier)) + len(set(factors(k)))
-        for slot in range(min(counts[k], m // k)):
-            overhead = setup if slot == 0 else 0
-            for budget in range(m, k - 1, -1):
-                for t in range(1, budget // k + 1):
-                    # The odd value is already known. Each positive layer
-                    # can lead to at most one additional query, even the last.
-                    charge = overhead + len(primes) + 1 + (t - 1).bit_length()
-                    best[budget] = max(best[budget], best[budget - k * t] + charge)
-    return (m + 1) // 2 + best[m]
+        groups.setdefault(k * multiplier, []).append(k)
+
+    # best[b] is the worst cost of the suffix when at most b degrees remain.
+    # Prepend a whole scan group before charging for entry to that group.
+    best = [0] * (m + 1)
+    for i in sorted(groups, reverse=True):
+        degrees = groups[i]
+        for k in degrees:
+            primes = factors((1 << k) - 1)
+            setup = len(factors(i // k)) + len(set(factors(k)))
+            for slot in range(min(counts[k], m // k)):
+                overhead = setup if slot == 0 else 0
+                for budget in range(m, k - 1, -1):
+                    for t in range(1, budget // k + 1):
+                        # The odd value is already known. Each positive layer
+                        # can lead to at most one additional query, even the last.
+                        charge = overhead + len(primes) + 1 + (t - 1).bit_length()
+                        best[budget] = max(best[budget], best[budget - k * t] + charge)
+        for budget in range(min(degrees) if prune else 0, m + 1):
+            best[budget] += 1
+    return best[m]
 
 
 def census(m: int) -> dict:
@@ -184,10 +195,14 @@ def main() -> None:
         certificates[m] = pairs
         print("fixed lower bound", m, verify_packing(m, pairs), flush=True)
     upper = {m: adaptive_upper(m) for m in certificates if m <= 60}
-    print("adaptive upper bounds", upper, flush=True)
+    pruned_upper = {m: adaptive_upper(m, prune=True) for m in upper}
+    print("adaptive upper bounds", upper, "pruned", pruned_upper, flush=True)
     report = None if args.bounds_only else census(args.degree)
     payload = (
-        json.dumps(dict(census=report, certificates=certificates, upper=upper), sort_keys=True)
+        json.dumps(
+            dict(census=report, certificates=certificates, upper=upper, pruned_upper=pruned_upper),
+            sort_keys=True,
+        )
         + "\n"
     )
     path = (
