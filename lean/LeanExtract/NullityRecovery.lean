@@ -176,4 +176,35 @@ theorem replay {ys : List Nat} (h : Model m a) (seen : qs.map (response m a) = y
   · intro k pos cost
     exact cover k (List.mem_range.mpr (by omega)) pos cost
 
+/-- Covering a degree by a multiple covers its entire odd-order group. -/
+private theorem mersenneDvd {k i : Nat} (h : k ∣ i) : 2^k - 1 ∣ 2^i - 1 := by
+  obtain ⟨t,rfl⟩ := h
+  induction t with
+  | zero => simp
+  | succ t ih =>
+    rw [Nat.mul_succ, Nat.pow_add]
+    have split : 2^(k*t)*2^k - 1 = 2^(k*t)*(2^k - 1) + (2^(k*t) - 1) := by
+      have pos := Nat.pow_pos (by decide : 0 < 2) (n := k*t)
+      have le := Nat.mul_le_mul_left (2^(k*t)) (Nat.pow_pos (by decide : 0 < 2) (n := k))
+      rw [Nat.mul_sub, Nat.mul_one]
+      omega
+    rw [split]
+    exact Nat.dvd_add (Nat.dvd_mul_left _ _) ih
+
+/-- No restriction on the scoring function. A scan may be discharged by
+an exhausted multiple, and only degrees affordable at termination matter. -/
+theorem scheduleRecovery {scans : List Nat} (h : Model m a)
+    (measured : ∀ d ∈ indices m, 0 < w d → d ∈ qs)
+    (peel : ∃ rank, Eliminates m w qs rank)
+    (double : total m w < m → ∀ d ∈ indices m, 0 < w d → 2*d ∈ indices m → 2*d ∈ qs)
+    (halt : ∀ k, 0 < k → k ≤ m - total m w → ∃ i ∈ scans, k ∣ i)
+    (paid : ∀ i ∈ scans, ∃ q ∈ qs, 2^i - 1 ∣ q)
+    (agree : ∀ q ∈ qs, response m a q = response m w q) :
+    ∀ n, response m a n = response m w n := by
+  apply recover h ⟨measured, peel, ?_, double⟩ agree
+  intro k pos cost
+  obtain ⟨i,hi,d⟩ := halt k pos (by omega)
+  obtain ⟨q,hq,multiple⟩ := paid i hi
+  exact ⟨q,hq,Nat.dvd_trans (mersenneDvd d) multiple⟩
+
 end NullityRecovery
