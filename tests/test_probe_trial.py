@@ -51,3 +51,17 @@ def test_incomplete_generation_cannot_be_counted(monkeypatch) -> None:
     monkeypatch.setattr("autonomous_discovery.probe_trial.httpx.post", truncated)
     with pytest.raises(RuntimeError, match="Incomplete"):
         propose("prompt", 1)
+
+
+def test_seed_controls_training_only_and_panel_covers_new_exact_degrees() -> None:
+    from autonomous_discovery.probe_trial import panel
+
+    calls = []
+    search(lambda _, seed: calls.append(seed) or [COVER] * 4, ceilings=(4,), rounds=2, seed=31)
+    assert calls == [31, 32]
+    cases = dict(panel())
+    assert cases == dict(panel())
+    assert set(cases) == set(range(17, 33))
+    for m, inputs in cases.items():
+        assert len(set(inputs)) == len(inputs) == 128
+        assert all(f.bit_length() == m + 1 and f % 2 == 1 for f in inputs)
