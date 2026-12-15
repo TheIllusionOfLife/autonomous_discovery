@@ -22,12 +22,15 @@ structure Model (m : Nat) (w : Weights) : Prop where
 /-- The rank is an elimination order on the proposed positive terms.
 A proper divisor e is cleared either directly or via a missing ancestor b.
 The clearing measurement can be any multiple of b with only earlier terms. -/
+abbrev Eliminates (m : Nat) (w : Weights) (qs : List Nat) (rank : Nat → Nat) :=
+  ∀ d ∈ indices m, 0 < w d →
+    ∀ e ∈ indices m, e ∣ d → e ≠ d →
+    ∃ b ∈ indices m, (b = e ∨ (w b = 0 ∧ ∃ j ∈ List.range (m+1), e = 2^j * b)) ∧
+      ∃ q ∈ qs, b ∣ q ∧ ∀ u ∈ indices m, u ∣ q → 0 < w u → rank u < rank d
+
 structure Certificate (m : Nat) (w : Weights) (qs : List Nat) : Prop where
   measured : ∀ d ∈ indices m, 0 < w d → d ∈ qs
-  peel : ∃ rank : Nat → Nat, ∀ d ∈ indices m, 0 < w d →
-    ∀ e ∈ indices m, e ∣ d → e ≠ d →
-    ∃ b ∈ indices m, (b = e ∨ (w b = 0 ∧ ∃ j : Nat, e = 2^j * b)) ∧
-      ∃ q ∈ qs, b ∣ q ∧ ∀ u ∈ indices m, u ∣ q → 0 < w u → rank u < rank d
+  peel : ∃ rank, Eliminates m w qs rank
   cover : ∀ k, 0 < k → k + total m w ≤ m → ∃ q ∈ qs, 2^k - 1 ∣ q
   double : total m w < m → ∀ d ∈ indices m, 0 < w d → 2*d ∈ indices m → 2*d ∈ qs
 
@@ -99,7 +102,7 @@ private theorem dominated (h : Model m a) (c : Certificate m w qs)
     have ne : e ≠ d := by intro eq; subst e; omega
     obtain ⟨b, hb, path, q, hq, db, early⟩ := peel d hd pd e he de ne
     have more : w b < a b := by
-      rcases path with eq | ⟨zero,j,eq⟩
+      rcases path with eq | ⟨zero,j,_,eq⟩
       · exact eq.symm ▸ excess
       · rw [zero]
         apply ancestor h b j
@@ -158,5 +161,19 @@ theorem recover (h : Model m a) (c : Certificate m w qs)
   apply List.map_congr_left
   intro d hd
   rw [uniqueWeights h c agree d hd]
+
+/-- Replay a concrete transcript using only finite, decidable obligations. -/
+theorem replay {ys : List Nat} (h : Model m a) (seen : qs.map (response m a) = ys)
+    (rank : Nat → Nat)
+    (matchesData : qs.map (response m w) = ys)
+    (measured : ∀ d ∈ indices m, 0 < w d → d ∈ qs)
+    (peel : Eliminates m w qs rank)
+    (cover : ∀ k ∈ List.range (m+1), 0 < k → k + total m w ≤ m → ∃ q ∈ qs, 2^k - 1 ∣ q)
+    (double : total m w < m → ∀ d ∈ indices m, 0 < w d → 2*d ∈ indices m → 2*d ∈ qs) :
+    ∀ n, response m a n = response m w n := by
+  apply recover h ⟨measured, ⟨rank, peel⟩, ?_, double⟩
+  · exact List.map_inj_left.mp (seen.trans matchesData.symm)
+  · intro k pos cost
+    exact cover k (List.mem_range.mpr (by omega)) pos cost
 
 end NullityRecovery
