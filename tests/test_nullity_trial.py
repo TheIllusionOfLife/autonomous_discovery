@@ -37,3 +37,11 @@ def test_finite_gap_uses_a_uniform_upper_and_realizable_lower() -> None:
         assert census(m)["queries"]["max"] <= adaptive_upper(m)
     with pytest.raises(ValueError):
         adaptive_upper(0)
+
+
+def test_paired_census_counts_only_independently_certified_savings() -> None:
+    report = census(9)
+    assert report["pruned"]["certified"] == report["tested"] == 512
+    assert 0 < report["pruned"]["improved"] < report["tested"]
+    assert report["pruned"]["queries"]["mean"] < report["queries"]["mean"]
+    assert report["pruned"]["queries"]["max"] <= report["queries"]["max"]

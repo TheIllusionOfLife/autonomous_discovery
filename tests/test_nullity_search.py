@@ -64,3 +64,36 @@ def test_large_indices_and_saturated_multiplicity() -> None:
     assert nullity(1, 2**80 - 1) == 0
     with pytest.raises(ValueError):
         nullity(2, 1)
+
+
+def test_pruning_uses_remaining_degree_without_knowing_the_polynomial() -> None:
+    # At m=6 order 15 is detected on the first scan. The remaining budget
+    # is 2, and degrees 1 and 2 have already been covered by 2^4-1.
+    partial = discover(6, lambda n: 4 * (n % 15 == 0), prune=True)
+    assert partial.terms == ((15, 4),)
+    assert 31 not in partial.probes and 63 not in partial.probes
+    assert 30 in partial.probes
+    # With one more degree available we must still check for order 7.
+    loose = discover(7, lambda n: 4 * (n % 15 == 0), prune=True)
+    assert 63 in loose.probes and 31 not in loose.probes
+    assert discover(4, lambda n: 4 * (n % 15 == 0), prune=True).terms == ((15, 4),)
+
+
+def test_pruned_transcripts_are_subsets_with_independent_certificates() -> None:
+    from autonomous_discovery.proof_engine.nullity_certificate import certify
+
+    for m in range(1, 11):
+        for f in range(1, 1 << (m + 1), 2):
+            answers = {}
+
+            def ask(n):
+                assert n not in answers
+                answers[n] = nullity(f, n)
+                return answers[n]
+
+            result = discover(m, ask, prune=True)
+            baseline = discover(m, lambda n: nullity(f, n))
+            assert result.terms == baseline.terms
+            assert result.probes == tuple(answers)
+            assert answers.keys() <= set(baseline.probes)
+            certify(m, result.terms, answers)
