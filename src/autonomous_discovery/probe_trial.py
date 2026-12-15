@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache
 from hashlib import sha256
+from pathlib import Path
 from random import Random
 
 import httpx
@@ -160,11 +162,74 @@ def panel() -> Iterator[tuple[int, list[int]]]:
         yield m, [(1 << m) + 2 * x + 1 for x in rng.sample(range(1 << (m - 1)), 128)]
 
 
+def replay_case(m: int, f: int, policy: Policy | None = None) -> str:
+    """Generate proof obligations from integer measurements, never from model text."""
+    if (
+        type(m) is not int
+        or not 1 <= m <= 5
+        or type(f) is not int
+        or not 0 < f < 2 ** (m + 1)
+        or f % 2 == 0
+    ):
+        raise ValueError("Expected a small binary stencil")
+    answers = {}
+
+    def observe(n):
+        answers[n] = nullity(f, n)
+        return answers[n]
+
+    result = discover(m, observe, prune=True, policy=policy)
+    order = certify(m, result.terms, answers)
+    weights = "".join(f"if d = {d} then {w} else " for d, w in result.terms)
+    return f"""
+namespace Example{f}
+def w : Weights := fun {"d" if weights else "_"} => {weights}0
+def qs : List Nat := {list(answers)}
+def ys : List Nat := {list(answers.values())}
+theorem found (a : Weights) (h : Model {m} a) (seen : qs.map (response {m} a) = ys) :
+    ∀ n, response {m} a n = response {m} w n := by
+  apply replay h seen (fun d => List.idxOf d {list(order)})
+  all_goals decide
+#print axioms found
+end Example{f}
+"""
+
+
+def prove_small(raw: list[int], root: Path) -> dict:
+    """Kernel-check all 32 stencils at m=5 using the earlier recovery theorem."""
+    policy = Policy.parse(raw)
+    project = ProjectConfig().lean_project_dir
+    source = (project / "NullityRecovery.lean").read_text() + "\nopen NullityRecovery\n"
+    cases = range(1, 64, 2)
+    source += "".join(replay_case(5, f, policy) for f in cases)
+    path = root / ("Replay" + sha256(source.encode()).hexdigest()[:16] + ".lean")
+    path.write_text(source)
+    run = subprocess.run(
+        ["lake", "env", "lean", "-DwarningAsError=true", str(path.resolve())],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    log = run.stdout + run.stderr
+    if (
+        run.returncode
+        or "sorryAx" in log
+        or "native_decide" in log
+        or any(f"'Example{f}.found'" not in log for f in cases)
+    ):
+        raise RuntimeError(f"Lean replay failed: {log[:2000]}")
+    return dict(checked=len(cases), source=path.name)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--replay", help="JSON array of 12 numeric proposals from a prior run")
     parser.add_argument("--seed", type=int, default=SEED, help="First proposal seed only")
     parser.add_argument("--panel", action="store_true", help="Use the shared transfer sample")
+    parser.add_argument(
+        "--lean", action="store_true", help="Kernel-check the selected model policy at m=5"
+    )
     args = parser.parse_args()
     rng = Random(args.seed)
     fixed = [
@@ -203,6 +268,9 @@ def main() -> None:
         print(name, record["winner"], record["score"], flush=True)
     save()
     winners = {name: s["winner"] for name, s in report["searches"].items()}
+    if args.lean:
+        report["lean"] = prove_small(winners["model"], root)
+        print(report["lean"], flush=True)
     held = Random(SEED + 100)
     cases = (
         panel()
