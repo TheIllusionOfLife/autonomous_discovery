@@ -98,3 +98,17 @@ end Example{f}
     assert run.returncode == 0, output
     assert output.count(".found'") == len(cases)
     assert "sorryAx" not in output and "native_decide" not in output
+
+
+@pytest.mark.integration
+def test_selected_policy_can_emit_checked_all_length_proofs(tmp_path: Path) -> None:
+    from autonomous_discovery.probe_trial import prove_small
+
+    evidence = prove_small([0, 1, 1, 2, 0, 2, 0, 0], tmp_path)
+    assert evidence["checked"] == 32
+    source = (tmp_path / evidence["source"]).read_text()
+    assert source.count("theorem found") == 32
+    assert "∀ n, response 5 a n" in source
+    assert "native_decide" not in source and "sorry" not in source
+    with pytest.raises(ValueError):
+        prove_small(["#eval"] * 8, tmp_path)
