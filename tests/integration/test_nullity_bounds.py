@@ -76,7 +76,7 @@ def test_lean_replays_python_eliminations(tmp_path: Path) -> None:
         weights = "".join(f"if d = {d} then {w} else " for d, w in result.terms)
         cases.append(f"""
 namespace Example{f}
-def w : Weights := fun d => {weights}0
+def w : Weights := fun {"d" if weights else "_"} => {weights}0
 def qs : List Nat := {list(answers)}
 def ys : List Nat := {list(answers.values())}
 theorem found (a : Weights) (h : Model {m} a) (seen : qs.map (response {m} a) = ys) :
