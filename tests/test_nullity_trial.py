@@ -26,3 +26,14 @@ def test_complete_census_checks_constant_and_loose_degree_ceiling() -> None:
     assert report["queries"]["max"] <= 127
     assert sum(report["histogram"].values()) == 128
     assert all(0 < n < 128 for n in report["worst"]["probes"])
+
+
+def test_finite_gap_uses_a_uniform_upper_and_realizable_lower() -> None:
+    from autonomous_discovery.nullity_trial import adaptive_upper
+
+    assert adaptive_upper(60) == 92
+    assert verify_packing(60, fixed_witnesses(60)) == 98
+    for m in range(1, 9):
+        assert census(m)["queries"]["max"] <= adaptive_upper(m)
+    with pytest.raises(ValueError):
+        adaptive_upper(0)
