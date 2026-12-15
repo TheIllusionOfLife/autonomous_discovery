@@ -4,9 +4,11 @@ The cost is the number of distinct scalar queries. Factoring 2^k-1 is local
 computation and may dominate wall time. No free prefix or exact degree is used.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
+
+from autonomous_discovery.proof_engine.probe_policy import Policy
 
 type Law = tuple[tuple[int, int], ...]
 
@@ -69,7 +71,9 @@ class Discovery:
         return len(self.probes)
 
 
-def discover(m: int, observe: Callable[[int], int], *, prune: bool = False) -> Discovery:
+def discover(
+    m: int, observe: Callable[[int], int], *, prune: bool = False, policy: Policy | None = None
+) -> Discovery:
     """Peel minimal odd orders and all their dyadic contributions.
 
     For an odd order d the degree k is ord_d(2), with k=1 for d=1.
@@ -77,17 +81,19 @@ def discover(m: int, observe: Callable[[int], int], *, prune: bool = False) -> D
     minimize d among the divisors of 2^k-1. This second pass is charged to
     the actual degree k, not to a possibly much larger multiple.
     """
+    if policy is not None and not prune:
+        raise ValueError("Adaptive schedules require budget pruning")
     scan = roots(m)
     limit = scan[-1]
     raw: dict[int, int] = {}
     weights: dict[int, int] = {}
-    bound = len(scan)
+    bound = len(scan) if policy is None else 0
     spent = 0
     exhausted: set[int] = set()
     # Minimum degree first covered at each scan exponent. A degree k occurs
     # precisely at multiples of k. Later scans cannot have a larger budget.
     cheapest: dict[int, int] = {}
-    if prune:
+    if prune and policy is None:
         for k in range(1, m + 1):
             cheapest.setdefault(k * (m // (2 * k) + 1), k)
 
@@ -111,7 +117,7 @@ def discover(m: int, observe: Callable[[int], int], *, prune: bool = False) -> D
         result = start
         primes = factors(start)
         bound += len(primes)
-        for p in primes:
+        for p in reversed(primes) if policy and policy.reverse else primes:
             if remaining(decode(result // p)):
                 result //= p
         return result
@@ -119,12 +125,26 @@ def discover(m: int, observe: Callable[[int], int], *, prune: bool = False) -> D
     def mersenne(k: int) -> int:
         return (1 << k) - 1
 
-    for root in scan:
-        if prune and cheapest[root.bit_length()] > m - spent:
-            continue
+    def schedule() -> Iterator[int]:
+        if policy is None:
+            for root in scan:
+                if not prune or cheapest[root.bit_length()] <= m - spent:
+                    yield root
+            return
+        scanned = ()
+        while (i := policy.choose(m, m - spent, scanned)) is not None:
+            yield mersenne(i)
+            scanned += (i,)
+
+    for root in schedule():
+        if policy is not None:
+            bound += 1
         while remaining(root):
-            k = minimize(root.bit_length(), mersenne)
-            group = mersenne(k)
+            group = (
+                root
+                if policy and policy.direct
+                else mersenne(minimize(root.bit_length(), mersenne))
+            )
             while remaining(group):
                 d = minimize(group, int)
                 # A positive layer at 2^j*d requires all lower layers.
