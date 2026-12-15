@@ -45,3 +45,12 @@ def test_paired_census_counts_only_independently_certified_savings() -> None:
     assert 0 < report["pruned"]["improved"] < report["tested"]
     assert report["pruned"]["queries"]["mean"] < report["queries"]["mean"]
     assert report["pruned"]["queries"]["max"] <= report["queries"]["max"]
+
+
+def test_scan_order_upper_counts_only_affordable_roots() -> None:
+    from autonomous_discovery.nullity_trial import adaptive_upper
+
+    for m in range(1, 11):
+        pruned = adaptive_upper(m, prune=True)
+        assert census(m)["pruned"]["queries"]["max"] <= pruned <= adaptive_upper(m)
+    assert adaptive_upper(60, prune=True) < 92
