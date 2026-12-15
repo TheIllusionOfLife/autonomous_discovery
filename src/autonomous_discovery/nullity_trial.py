@@ -5,7 +5,7 @@ import json
 from collections import Counter
 from hashlib import sha256
 from itertools import combinations
-from math import isqrt, lcm
+from math import isqrt, lcm, prod
 from statistics import mean
 
 from autonomous_discovery.active_trial import _cycle
@@ -70,6 +70,38 @@ def fixed_witnesses(m: int) -> list[Pair]:
     return selected
 
 
+def adaptive_upper(m: int) -> int:
+    """Maximize a conservative query charge over all feasible degree allocations.
+
+    One distinct odd order of degree k costs k*t degree units, where t is
+    the largest multiplicity at that order. Distinct orders divide M_k. Remove
+    the divisors first appearing at proper divisors of k to count available slots.
+    This verifier uses trial division and is deliberately limited to small m.
+    """
+    if not 1 <= m <= 60:
+        raise ValueError("The finite bound checker supports degrees 1 through 60")
+    counts: dict[int, int] = {}
+    best = [0] * (m + 1)
+    for k in range(1, m + 1):
+        primes = factors((1 << k) - 1)
+        total = prod(e + 1 for e in Counter(primes).values())
+        counts[k] = total - sum(v for i, v in counts.items() if k % i == 0)
+        # First scanned multiple of k is k*multiplier. Successful reductions
+        # strip multiplier. Failed tests repeat at most once per distinct
+        # prime of k because equal primes are adjacent and probes are cached.
+        multiplier = m // (2 * k) + 1
+        setup = len(factors(multiplier)) + len(set(factors(k)))
+        for slot in range(min(counts[k], m // k)):
+            overhead = setup if slot == 0 else 0
+            for budget in range(m, k - 1, -1):
+                for t in range(1, budget // k + 1):
+                    # The odd value is already known. Each positive layer
+                    # can lead to at most one additional query, even the last.
+                    charge = overhead + len(primes) + 1 + (t - 1).bit_length()
+                    best[budget] = max(best[budget], best[budget - k * t] + charge)
+    return (m + 1) // 2 + best[m]
+
+
 def census(m: int) -> dict:
     """Validate every odd binary polynomial below 2^(m+1) at one common ceiling."""
     if not 1 <= m <= 18:
@@ -122,20 +154,27 @@ def census(m: int) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--degree", type=int, default=15)
+    parser.add_argument("--bounds-only", action="store_true")
     args = parser.parse_args()
     certificates = {}
     for m in (15, 24, 32, 48, 60, 96, 128):
         pairs = fixed_witnesses(m)
         certificates[m] = pairs
         print("fixed lower bound", m, verify_packing(m, pairs), flush=True)
-    report = census(args.degree)
-    payload = json.dumps(dict(census=report, certificates=certificates), sort_keys=True) + "\n"
+    upper = {m: adaptive_upper(m) for m in certificates if m <= 60}
+    print("adaptive upper bounds", upper, flush=True)
+    report = None if args.bounds_only else census(args.degree)
+    payload = (
+        json.dumps(dict(census=report, certificates=certificates, upper=upper), sort_keys=True)
+        + "\n"
+    )
     path = (
         ProjectConfig().data_processed_dir / "nullity" / sha256(payload.encode()).hexdigest()[:16]
     )
     path.mkdir(parents=True, exist_ok=True)
     (path / "result.json").write_text(payload)
-    print(report)
+    if report is not None:
+        print(report)
     print(path / "result.json")
 
 
