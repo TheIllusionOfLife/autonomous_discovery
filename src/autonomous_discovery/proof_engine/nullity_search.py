@@ -69,7 +69,7 @@ class Discovery:
         return len(self.probes)
 
 
-def discover(m: int, observe: Callable[[int], int]) -> Discovery:
+def discover(m: int, observe: Callable[[int], int], *, prune: bool = False) -> Discovery:
     """Peel minimal odd orders and all their dyadic contributions.
 
     For an odd order d the degree k is ord_d(2), with k=1 for d=1.
@@ -82,8 +82,18 @@ def discover(m: int, observe: Callable[[int], int]) -> Discovery:
     raw: dict[int, int] = {}
     weights: dict[int, int] = {}
     bound = len(scan)
+    spent = 0
+    exhausted: set[int] = set()
+    # Minimum degree first covered at each scan exponent. A degree k occurs
+    # precisely at multiples of k. Later scans cannot have a larger budget.
+    cheapest: dict[int, int] = {}
+    if prune:
+        for k in range(1, m + 1):
+            cheapest.setdefault(k * (m // (2 * k) + 1), k)
 
     def remaining(n: int) -> int:
+        if prune and (spent == m or any(q % n == 0 for q in exhausted)):
+            return 0
         if n not in raw:
             y = observe(n)
             if not 0 <= y <= m:
@@ -92,6 +102,8 @@ def discover(m: int, observe: Callable[[int], int]) -> Discovery:
         residual = raw[n] - sum(w for d, w in weights.items() if n % d == 0)
         if residual < 0:
             raise ValueError("Inconsistent measurements")
+        if prune and not residual:
+            exhausted.add(n)
         return residual
 
     def minimize(start: int, decode: Callable[[int], int]) -> int:
@@ -108,6 +120,8 @@ def discover(m: int, observe: Callable[[int], int]) -> Discovery:
         return (1 << k) - 1
 
     for root in scan:
+        if prune and cheapest[root.bit_length()] > m - spent:
+            continue
         while remaining(root):
             k = minimize(root.bit_length(), mersenne)
             group = mersenne(k)
@@ -116,9 +130,10 @@ def discover(m: int, observe: Callable[[int], int]) -> Discovery:
                 # A positive layer at 2^j*d requires all lower layers.
                 # Proper odd divisors have already been completely removed.
                 while d <= limit and (w := remaining(d)):
-                    if d in weights or sum(weights.values()) + w > m:
+                    if d in weights or spent + w > m:
                         raise ValueError("Inconsistent divisor weights")
                     weights[d] = w
+                    spent += w
                     d *= 2
                     bound += 1
     return Discovery(tuple(sorted(weights.items())), tuple(raw), bound)

@@ -11,6 +11,7 @@ from statistics import mean
 from autonomous_discovery.active_trial import _cycle
 from autonomous_discovery.blind_trial import Case, spectrum, truth
 from autonomous_discovery.config import ProjectConfig
+from autonomous_discovery.proof_engine.nullity_certificate import certify
 from autonomous_discovery.proof_engine.nullity_search import discover, factors, nullity
 from autonomous_discovery.proof_engine.revision import Atom, first_error
 
@@ -107,6 +108,9 @@ def census(m: int) -> dict:
     if not 1 <= m <= 18:
         raise ValueError("Exponential validation is limited to 18; discovery has no such cap")
     hist = Counter()
+    pruned = Counter()
+    improved = 0
+    hardest = None
     certified = set()
     laws = set()
     worst = None
@@ -135,6 +139,17 @@ def census(m: int) -> dict:
                 if first_error(rule, _cycle(case)) is not None:
                     raise ArithmeticError(f"Incomplete recovery for {f}")
                 certified.add(key)
+        # Separate oracle, no observations shared between the two runs.
+        original = seen
+        seen = {}
+        shorter = discover(m, measure, prune=True)
+        if shorter.terms != result.terms or not seen.keys() <= original.keys():
+            raise ArithmeticError("Pruning changed recovery or introduced a probe")
+        order = certify(m, shorter.terms, seen)
+        pruned[shorter.queries] += 1
+        improved += shorter.queries < result.queries
+        if hardest is None or shorter.queries > len(hardest["answers"]):
+            hardest = dict(polynomial=f, answers=seen, law=shorter.terms, order=order)
         hist[result.queries] += 1
         laws.add(result.terms)
         if worst is None or result.queries > len(worst["probes"]):
@@ -148,6 +163,13 @@ def census(m: int) -> dict:
         queries=dict(min=min(hist), max=max(hist), mean=mean(hist.elements())),
         histogram=dict(hist),
         worst=worst,
+        pruned=dict(
+            certified=pruned.total(),
+            improved=improved,
+            queries=dict(min=min(pruned), max=max(pruned), mean=mean(pruned.elements())),
+            histogram=dict(pruned),
+            worst=hardest,
+        ),
     )
 
 
