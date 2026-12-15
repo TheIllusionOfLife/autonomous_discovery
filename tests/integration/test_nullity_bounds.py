@@ -40,6 +40,18 @@ example (m : Nat) (actual predicted : Nat → Nat) (qs : List Nat)
     (agree : ∀ q ∈ qs, response m actual q = response m predicted q) :
     ∀ n, response m actual n = response m predicted n :=
   recover model cert agree
+example (m : Nat) (actual predicted : Nat → Nat) (qs scans : List Nat)
+    (model : Model m actual)
+    (measured : ∀ d ∈ indices m, 0 < predicted d → d ∈ qs)
+    (peel : ∃ rank, Eliminates m predicted qs rank)
+    (double : total m predicted < m → ∀ d ∈ indices m, 0 < predicted d →
+      2*d ∈ indices m → 2*d ∈ qs)
+    (halt : ∀ k, 0 < k → k ≤ m - total m predicted → ∃ i ∈ scans, k ∣ i)
+    (paid : ∀ i ∈ scans, ∃ q ∈ qs, 2^i - 1 ∣ q)
+    (agree : ∀ q ∈ qs, response m actual q = response m predicted q) :
+    ∀ n, response m actual n = response m predicted n :=
+  scheduleRecovery model measured peel double halt paid agree
+#print axioms NullityRecovery.scheduleRecovery
 #print axioms NullityRecovery.recover
 """
     )
@@ -51,6 +63,7 @@ example (m : Nat) (actual predicted : Nat → Nat) (qs : List Nat)
     )
     output = run.stdout + run.stderr
     assert run.returncode == 0, output
+    assert "'NullityRecovery.scheduleRecovery'" in output
     assert "'NullityRecovery.recover'" in output
     assert "sorryAx" not in output and "native_decide" not in output
 
