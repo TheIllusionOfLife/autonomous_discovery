@@ -241,6 +241,13 @@ def summarize(rows: list[dict]) -> dict:
                 solved=sum(r["scores"][-1] == 121 for r in sample),
                 calls=sum(len(r["scores"]) for r in sample),
                 repairs=sum(r["repairs"] for r in sample),
+                changed_samples=sum(
+                    g[arm]["samples"] != g["A"]["samples"] for g in groups.values()
+                ),
+                invalid=sum(r["feedback"].count("invalid") for r in sample),
+                point_accuracy=round(
+                    sum(r["scores"][-1] for r in sample) / (121 * len(sample)), 5
+                ),
             )
         paired = {}
         for a, b in ("CA", "BA", "DA", "CE", "DC", "DF", "FE"):
@@ -295,7 +302,7 @@ def recorder(folder: Path, *, live: bool) -> Ask:
             path.with_suffix(".tmp").write_text(compact(record))
             path.with_suffix(".tmp").replace(path)
         record = json.loads(path.read_text())
-        if record["request"] != payload or record.get("digest", DIGEST) != DIGEST:
+        if record["request"] != payload or record.get("digest") != DIGEST:
             raise ValueError(f"record mismatch at {path}")
         reply = record["response"]
         if reply["done_reason"] != "stop":
@@ -308,6 +315,23 @@ def recorder(folder: Path, *, live: bool) -> Ask:
     return ask
 
 
+def costs(folder: Path, result: dict) -> dict:
+    """Charge every recorded call once, separating shared preparation from testing."""
+    labels = ["history" for r in result["history"] for _ in r["scores"]]
+    labels.extend(["learned", "learned", "generic", "generic"])
+    labels.extend(r["arm"] for r in result["rows"] for _ in r["scores"])
+    totals = {}
+    paths = sorted(folder.glob("[0-9]*.json"))
+    for label, path in zip(labels, paths, strict=True):
+        reply = json.loads(path.read_text())["response"]
+        item = totals.setdefault(label, dict(calls=0, input=0, output=0, truncated=0))
+        item["calls"] += 1
+        item["input"] += reply["prompt_eval_count"]
+        item["output"] += reply["eval_count"]
+        item["truncated"] += int(reply["done_reason"] != "stop")
+    return totals
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="fill missing local Ollama calls")
@@ -317,6 +341,7 @@ def main() -> None:
     for block in range(3):
         folder = root / f"block{block}"
         result = run_block(recorder(folder, live=args.live), block)
+        result["costs"] = costs(folder, result)
         (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         rows.extend(result["rows"])
         print("Finished block", block, flush=True)
