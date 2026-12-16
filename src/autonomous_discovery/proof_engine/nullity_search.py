@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 
+from autonomous_discovery.proof_engine.probe_guard import Guard, State, odd_degree
 from autonomous_discovery.proof_engine.probe_policy import Policy
 
 type Law = tuple[tuple[int, int], ...]
@@ -72,7 +73,13 @@ class Discovery:
 
 
 def discover(
-    m: int, observe: Callable[[int], int], *, prune: bool = False, policy: Policy | None = None
+    m: int,
+    observe: Callable[[int], int],
+    *,
+    prune: bool = False,
+    policy: Policy | None = None,
+    guard: Guard | None = None,
+    trace: list[tuple[State, int]] | None = None,
 ) -> Discovery:
     """Peel minimal odd orders and all their dyadic contributions.
 
@@ -81,7 +88,7 @@ def discover(
     minimize d among the divisors of 2^k-1. This second pass is charged to
     the actual degree k, not to a possibly much larger multiple.
     """
-    if policy is not None and not prune:
+    if (policy is not None or guard is not None or trace is not None) and not prune:
         raise ValueError("Adaptive schedules require budget pruning")
     scan = roots(m)
     limit = scan[-1]
@@ -100,7 +107,30 @@ def discover(
     def remaining(n: int) -> int:
         if prune and (spent == m or any(q % n == 0 for q in exhausted)):
             return 0
+        state = None
         if n not in raw:
+            if n % 2 == 0 and (guard is not None or trace is not None):
+                # Only the doubling loop asks even queries. The previous layer
+                # has just been peeled and odd rows never contain an even layer.
+                prev = n // 2
+                scale = prev & -prev
+                degree = odd_degree(prev // scale, m)
+                pending = max(
+                    (
+                        y - sum(w for d, w in weights.items() if q % d == 0)
+                        for q, y in raw.items()
+                        if q % 2
+                    ),
+                    default=0,
+                )
+                state = State(
+                    m - spent, pending, degree, weights[prev], degree * max(1, scale // 2)
+                )
+                if guard is not None and guard(state):
+                    if state.possible():
+                        raise ValueError(f"unsafe omission at {state}")
+                    exhausted.add(n)
+                    return 0
             y = observe(n)
             if not 0 <= y <= m:
                 raise ValueError("Invalid nullity")
@@ -108,6 +138,8 @@ def discover(
         residual = raw[n] - sum(w for d, w in weights.items() if n % d == 0)
         if residual < 0:
             raise ValueError("Inconsistent measurements")
+        if trace is not None and state is not None:
+            trace.append((state, residual))
         if prune and not residual:
             exhausted.add(n)
         return residual
