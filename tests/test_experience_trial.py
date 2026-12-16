@@ -100,6 +100,7 @@ def test_replay_rejects_prompt_drift_and_missing_calls(tmp_path) -> None:
     payload = trial.request("original", 1, ("formula",))
     record = {
         "request": payload,
+        "digest": trial.DIGEST,
         "response": {
             "message": {"content": '{"formula":"x"}'},
             "done_reason": "stop",
@@ -111,3 +112,29 @@ def test_replay_rejects_prompt_drift_and_missing_calls(tmp_path) -> None:
     assert trial.recorder(tmp_path, live=False)("original", 1, ("formula",)) == {"formula": "x"}
     with pytest.raises(ValueError):
         trial.recorder(tmp_path, live=False)("changed", 1, ("formula",))
+    del record["digest"]
+    (tmp_path / "0000.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError):
+        trial.recorder(tmp_path, live=False)("original", 1, ("formula",))
+
+
+def test_costs_and_observational_equivalence(tmp_path) -> None:
+    def ask(prompt, seed, fields):
+        return {"px": "3*i+12", "py": "i*i+2*i+3", "formula": "bad", "advice": "none"}
+
+    block = trial.run_block(ask, 0)
+    summary = trial.summarize(block["rows"])
+    assert summary["far"]["arms"]["D"]["changed_samples"] == 0
+    assert summary["far"]["arms"]["D"]["invalid"] == 24
+    assert summary["far"]["arms"]["D"]["point_accuracy"] == 0
+    for index in range(196):
+        data = {"response": dict(eval_count=6, prompt_eval_count=4, done_reason="stop")}
+        (tmp_path / f"{index:04}.json").write_text(json.dumps(data))
+    costs = trial.costs(tmp_path, block)
+    assert costs["history"]["calls"] == 12
+    assert costs["learned"]["calls"] == costs["generic"]["calls"] == 2
+    assert costs["A"]["input"] == 120 and costs["D"]["output"] == 180
+    assert sum(c["calls"] for c in costs.values()) == 196
+    (tmp_path / "0196.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        trial.costs(tmp_path, block)
