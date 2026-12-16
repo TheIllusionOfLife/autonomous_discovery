@@ -75,3 +75,26 @@ def test_selection_uses_earliest_best_and_paired_outcomes() -> None:
     assert evo.paired([1, 0, 1, 1], [0, 1, 1, 0]) == dict(wins=2, losses=1)
     with pytest.raises(ValueError):
         evo.paired([1], [])
+
+
+def test_full_shuffle_prefix_and_selection_before_final_scores() -> None:
+    import random
+
+    test = evo.cases(old.catalogue(), "test")
+    assert test[7 * 120][1] == tuple(random.Random(2139).sample(range(121), 121)[:3])
+    runs = [
+        {arm: [dict(program=(str(i), "0"), score=10)] for arm in ("fresh", "memory")}
+        for i in range(5)
+    ]
+    events = []
+
+    def hits(split, program):
+        events.append(split)
+        return [int(program[0] == "3" if split == "selection" else program[0] == "1")]
+
+    result = evo.freeze_and_test(runs, hits)
+    assert events[:10] == ["selection"] * 10
+    assert "selection" not in events[10:]
+    assert result["frozen"]["memory"] == ("3", "0")
+    assert result["test"]["hits"]["memory"] == 0
+    assert result["transfer"]["per_seed"]["fresh"] == [0, 1, 0, 0, 0]
