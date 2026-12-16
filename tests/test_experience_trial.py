@@ -138,3 +138,19 @@ def test_costs_and_observational_equivalence(tmp_path) -> None:
     (tmp_path / "0196.json").write_text(json.dumps(data))
     with pytest.raises(ValueError):
         trial.costs(tmp_path, block)
+
+
+def test_easier_diagnostic_is_separate_from_the_locked_pilot() -> None:
+    original = {t.values for b in range(3) for tasks in trial.split(b) for t in tasks}
+    source, near, far = trial.calibration()
+    assert (len(source), len(near), len(far)) == (6, 2, 8)
+    assert len({t.values for t in source + near + far} - original) == 16
+    assert not {t.family for t in source} & {t.family for t in far}
+
+    def ask(prompt, seed, fields):
+        return {"advice": "test", "px": "i", "py": "0", "formula": "x"}
+
+    data = trial.run_block(ask, 3, diagnostic=True)
+    assert len(data["rows"]) == 60
+    assert data["history"][0]["scores"] == [121]
+    assert trial.summarize(data["rows"])["far"]["arms"]["A"]["tasks"] == 8
