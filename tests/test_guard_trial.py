@@ -10,7 +10,7 @@ def test_feedback_retains_observed_and_abstract_counterexamples() -> None:
     assert all(s.possible() for s, t in rows if t)
     bad = fit("room >= 1", rows)
     assert bad["rejected"] == "observed" and bad["witness"]["next"] > 0
-    assert fit("room >= 1 and degree > 1+1+1+1+1", rows)["rejected"] == "abstract"
+    assert fit("degree > 1+1+1+1+1", rows)["rejected"] == "abstract"
     assert fit("import os", rows)["rejected"] == "syntax"
     assert fit("room < degree", rows)["saved"] > 0
 
