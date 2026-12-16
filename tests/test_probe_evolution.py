@@ -134,3 +134,13 @@ def test_seeded_mutations_are_reproducible_expressions() -> None:
     assert len(set(population)) > 20
     for p in population:
         evo.validate(p)
+
+
+def test_invalid_initial_program_uses_same_first_index_fallback_without_resampling() -> None:
+    def assess(program):
+        evo.validate(program)
+        return 1
+
+    for reply in ({}, {"primary": "c // (t+1)", "secondary": "c"}):
+        rows = evo.mutate_search(evo.initial(reply), assess, 2)
+        assert rows["fresh"][0]["program"] == rows["memory"][0]["program"] == evo.FALLBACK
