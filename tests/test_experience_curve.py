@@ -51,5 +51,6 @@ def test_locked_curve_keeps_common_budget_and_targets(space) -> None:
     assert set(result["strategies"]) == {"0", "8", "32", "128", "shuffled", "active"}
     for row in result["strategies"].values():
         assert len(row["correct"]) == 120
-        assert len(row["probes"]) == len(set(row["probes"])) == 6
+        assert len(row["probes"]) == 120
+        assert all(len(p) == len(set(p)) == 6 for p in row["probes"])
     assert result == curve.evaluate(space, 0)
