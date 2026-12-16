@@ -3,8 +3,8 @@
 import argparse
 import json
 import subprocess
-from collections.abc import Callable, Iterable
-from functools import cache
+from collections.abc import Callable, Iterable, Iterator
+from functools import cache, lru_cache
 from hashlib import sha256
 from pathlib import Path
 from random import Random
@@ -111,6 +111,8 @@ def prove(guards: list[Guard]) -> list[bool]:
 def evaluate(m: int, inputs: Iterable[int], guards: dict[str, Guard]) -> dict:
     """Run without the omitted answers and audit the result against a separate full run."""
     stats = {key: dict(saved=0, improved=0, total=0, worst=0) for key in guards}
+    # Cache arithmetic only. Per-path logs still charge every requested value.
+    scalar = lru_cache(maxsize=256)(nullity)
     total = count = 0
     for f in inputs:
         if not 0 < f < 2 ** (m + 1) or not f & 1:
@@ -120,10 +122,11 @@ def evaluate(m: int, inputs: Iterable[int], guards: dict[str, Guard]) -> dict:
         def observe(n):
             if n in answers or not 0 < n < 2**m:
                 raise ArithmeticError("Repeated or invalid probe")
-            answers[n] = nullity(f, n)
+            answers[n] = scalar(f, n)
             return answers[n]
 
-        baseline = discover(m, observe, prune=True, policy=POLICY)
+        trace = []
+        baseline = discover(m, observe, prune=True, policy=POLICY, trace=trace)
         certify(m, baseline.terms, answers)
         total += baseline.queries
         count += 1
@@ -134,7 +137,7 @@ def evaluate(m: int, inputs: Iterable[int], guards: dict[str, Guard]) -> dict:
             def measure(q):
                 if q in seen or not 0 < q < 2**m:
                     raise ArithmeticError("Repeated or invalid probe")
-                seen[q] = nullity(f, q)
+                seen[q] = scalar(f, q)
                 return seen[q]
 
             result = discover(m, measure, prune=True, policy=POLICY, guard=guard)
@@ -146,6 +149,8 @@ def evaluate(m: int, inputs: Iterable[int], guards: dict[str, Guard]) -> dict:
             ):
                 raise ArithmeticError(f"Invalid elimination {m=} {f=} {key=}")
             saved = baseline.queries - result.queries
+            if saved != sum(guard(s) for s, _ in trace) or any(guard(s) and y for s, y in trace):
+                raise ArithmeticError("Unexpected skipped layer")
             row = stats[key]
             row["saved"] += saved
             row["total"] += result.queries
@@ -249,27 +254,72 @@ def random_batch(seed: int) -> Callable:
     return batch
 
 
+def audit(records: list[dict], cases: Iterable[tuple[int, Iterable[int]]]) -> dict:
+    """Freeze winners, prove them again and evaluate each distinct rule once."""
+    sources = {"degree": "room < degree", "limit": "room < pending + degree or last < width"}
+    for record in records:
+        if record["model"] != MODEL or record["schedule"] != [
+            *POLICY.weights,
+            int(POLICY.direct),
+            int(POLICY.reverse),
+        ]:
+            raise ValueError("Mismatched schedule or model")
+        for arm in ("search", "control"):
+            key = f"{arm}-{record[arm]['seed']}"
+            if key in sources:
+                raise ValueError("Repeated seed")
+            sources[key] = record[arm]["winner"] or "0 < 0"
+    guards = {s: Guard.parse(s) for s in dict.fromkeys(sources.values())}
+    if not all(prove(list(guards.values()))):
+        raise ValueError("Missing safety proof")
+    results = {}
+    for m, inputs in cases:
+        row = evaluate(m, inputs, guards)
+        results[m] = dict(
+            tested=row["tested"],
+            baseline=row["baseline"],
+            **{key: row[s] for key, s in sources.items()},
+        )
+    return results
+
+
+def held_out() -> Iterator[tuple[int, Iterable[int]]]:
+    yield 15, range(1, 1 << 16, 2)
+    rng = Random(261516)
+    for m in range(49, 61):
+        yield m, [(1 << m) + 2 * x + 1 for x in rng.sample(range(1 << (m - 1)), 128)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=261216)
-    parser.add_argument("--replay", help="JSON list of twelve proposal strings")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--audit", nargs="+", type=Path, help="Score frozen search records")
+    modes.add_argument("--replay", help="JSON list of twelve proposal strings")
     args = parser.parse_args()
-    source = propose
-    if args.replay:
-        source = replay(
-            dict(seed=args.seed, attempts=[dict(source=x) for x in json.loads(args.replay)])
+    if args.audit:
+        records = [json.loads(p.read_text()) for p in args.audit]
+        report = dict(records=records, results=audit(records, held_out()))
+    else:
+        source = propose
+        if args.replay:
+            source = replay(
+                dict(seed=args.seed, attempts=[dict(source=x) for x in json.loads(args.replay)])
+            )
+        report = dict(
+            model=MODEL,
+            schedule=[*POLICY.weights, int(POLICY.direct), int(POLICY.reverse)],
+            search=search(source, args.seed),
+            control=search(random_batch(args.seed), args.seed),
         )
-    report = dict(
-        model=MODEL,
-        schedule=[*POLICY.weights, int(POLICY.direct), int(POLICY.reverse)],
-        search=search(source, args.seed),
-        control=search(random_batch(args.seed), args.seed),
-    )
     root = ProjectConfig().data_processed_dir / "guards"
     root.mkdir(parents=True, exist_ok=True)
     data = json.dumps(report, sort_keys=True) + "\n"
     path = root / (sha256(data.encode()).hexdigest()[:16] + ".json")
     path.write_text(data)
+    if args.audit:
+        print(path, flush=True)
+        return
     for key in ("search", "control"):
         r = report[key]
         print(args.seed, key, r["winner"], r["saved"], flush=True)
