@@ -98,3 +98,39 @@ def test_full_shuffle_prefix_and_selection_before_final_scores() -> None:
     assert result["frozen"]["memory"] == ("3", "0")
     assert result["test"]["hits"]["memory"] == 0
     assert result["transfer"]["per_seed"]["fresh"] == [0, 1, 0, 0, 0]
+
+
+def test_extra_holdouts_are_fresh_and_have_matching_sizes() -> None:
+    space = old.catalogue()
+    first = {t for s in evo.SPLITS for t, _ in evo.cases(space, s)}
+    second = {t for s in ("test", "transfer") for t, _ in evo.cases(space, s, replicate=True)}
+    assert not first & second
+    assert len(second) == 3840
+
+
+def test_inheritance_changes_only_the_parent_and_never_replaces_with_worse() -> None:
+    calls = []
+
+    def patch(parent, seed):
+        calls.append((parent, seed))
+        return (str(int(parent[0]) + 1), "0")
+
+    def hits(program):
+        return 2 if program[0] == "2" else 1 if program[0] == "1" else 0
+
+    run = evo.mutate_search(("0", "0"), hits, 1, patch)
+    assert len(run["memory"]) == len(run["fresh"]) == 33
+    assert evo.best(run["memory"]) == ("2", "0")
+    assert evo.best(run["fresh"]) == ("1", "0")
+    assert all(calls[j][1] == calls[j + 1][1] for j in range(0, len(calls), 2))
+    assert calls[-1][0] == ("2", "0")
+    assert calls[-2][0] == ("0", "0")
+
+
+def test_seeded_mutations_are_reproducible_expressions() -> None:
+    start = ("n * (c - 1) + t", "c*t")
+    population = [evo.mutate(start, i) for i in range(100)]
+    assert population == [evo.mutate(start, i) for i in range(100)]
+    assert len(set(population)) > 20
+    for p in population:
+        evo.validate(p)
