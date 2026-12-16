@@ -175,7 +175,7 @@ def initial(reply: dict[str, str]) -> Program:
     return program
 
 
-def mutate(parent: Program, seed: int) -> Program:
+def mutate(parent: Program, seed: int, *, leaves: tuple[str, ...] | None = None) -> Program:
     """Locally replace a random AST subtree or extend it with one operation."""
     rng = random.Random(seed)
     index = rng.randrange(2)
@@ -186,9 +186,19 @@ def mutate(parent: Program, seed: int) -> Program:
         for key, child in ast.iter_fields(owner)
         if isinstance(child, ast.expr)
     ]
+    if leaves is not None:
+        # The outer language edits arithmetic arguments, never the function
+        # names. Keep the original node ordering for old experiment replays.
+        nodes = [(o, k) for o, k in nodes if k != "func"]
+        nodes.extend(
+            (o.args, i)
+            for o in ast.walk(tree)
+            if isinstance(o, ast.Call)
+            for i in range(len(o.args))
+        )
     owner, key = rng.choice(nodes)
-    original = getattr(owner, key)
-    leaf = ast.parse(rng.choice(["c", "n", "t", "1", "2"]), mode="eval").body
+    original = owner[key] if isinstance(owner, list) else getattr(owner, key)
+    leaf = ast.parse(rng.choice(leaves or ("c", "n", "t", "1", "2")), mode="eval").body
     op = rng.choice([ast.Add, ast.Sub, ast.Mult])()
     replacement = rng.choice(
         [
@@ -198,7 +208,10 @@ def mutate(parent: Program, seed: int) -> Program:
             ast.UnaryOp(ast.USub(), original),
         ]
     )
-    setattr(owner, key, replacement)
+    if isinstance(owner, list):
+        owner[key] = replacement
+    else:
+        setattr(owner, key, replacement)
     parts = list(parent)
     parts[index] = ast.unparse(tree)
     return parts[0], parts[1]

@@ -215,7 +215,9 @@ def learn(folder: Path, live: bool) -> dict:
     return frozen
 
 
-def transfer(folder: Path, frozen: dict[str, Rule], *, limit_edits: bool = False) -> dict:
+def transfer(
+    folder: Path, frozen: dict[str, Rule], *, limit_edits: bool = False, cohort: int = 0
+) -> dict:
     rank, depth = frozen["memory"]
     rules = dict(
         **frozen,
@@ -226,15 +228,17 @@ def transfer(folder: Path, frozen: dict[str, Rule], *, limit_edits: bool = False
         rank_only=(rank, "1"),
         depth_only=("f", depth),
     )
+    if cohort == 2:
+        rules["original"] = PINNED
     report = {}
     for domain in DOMAINS:
         results = {k: [] for k in [*rules, "collision", "previous"]}
         for i in range(16):
-            fit, test = panels(domain, i + 16 * limit_edits)
+            fit, test = panels(domain, i + 16 * cohort)
             play = contest(
                 fit,
                 test,
-                100 + 16 * DOMAINS.index(domain) + i + 32 * limit_edits,
+                100 + 16 * DOMAINS.index(domain) + i + 32 * cohort,
                 limit_edits=limit_edits,
             )
             runs = {k: play(rule) for k, rule in rules.items()}
@@ -259,6 +263,46 @@ def transfer(folder: Path, frozen: dict[str, Rule], *, limit_edits: bool = False
 PINNED = ("b - f + a - u + l + s", "min(3, max(1, abs(f - b) + s))")
 
 
+ALPHABET = ("f", "b", "a", "u", "l", "s", "r", "1", "2")
+
+
+def refine(assess: Fitness, run: int) -> dict:
+    """Apply the same local edits at the outer level, using policy variables."""
+    first = dict(program=PINNED, score=assess(PINNED))
+    arms = {"fresh": [first], "memory": [first]}
+    for i in range(12):
+        for arm, rows in arms.items():
+            parent = 0
+            if arm == "memory":
+                parent = max(
+                    (j for j, r in enumerate(rows) if r["score"] is not None),
+                    key=lambda j: rows[j]["score"],
+                )
+            rule = evo.mutate(rows[parent]["program"], 310000 + run * 100 + i, leaves=ALPHABET)
+            try:
+                validate(rule)
+            except ValueError:
+                score = None
+            else:
+                score = assess(rule)
+            rows.append(dict(program=rule, score=score, parent=parent))
+    return arms
+
+
+def refine_and_freeze(folder: Path) -> dict[str, Rule]:
+    space = evo.catalogue()
+    develop, select = grade(space, 0), grade(space, 4)
+    runs = []
+    for i in range(4):
+        runs.append(refine(develop, i))
+        (folder / f"search{i}.json").write_text(json.dumps(runs[-1], indent=2) + "\n")
+        print("Completed outer search", i, flush=True)
+    frozen = freeze(runs, select)
+    summary = dict(rules=frozen, selection={k: select(v) for k, v in frozen.items()})
+    (folder / "frozen.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return frozen
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -269,16 +313,26 @@ def main() -> None:
         action="store_true",
         help="pinned sensitivity run on fresh panels with 32 total edits",
     )
+    mode.add_argument("--refine", action="store_true", help="evolve the pinned search policy")
     args = parser.parse_args()
     folder = ProjectConfig().data_processed_dir / "search_policy"
-    if args.pinned or args.edit_budget:
+    if args.refine:
+        folder = folder / "refine"
+        folder.mkdir(parents=True, exist_ok=True)
+        frozen = refine_and_freeze(folder)
+    elif args.pinned or args.edit_budget:
         frozen = {"fresh": PINNED, "memory": PINNED}
         folder = folder / ("edits" if args.edit_budget else "pinned")
         folder.mkdir(parents=True, exist_ok=True)
     else:
         frozen = learn(folder, args.live)
     print("Frozen", frozen, flush=True)
-    report = transfer(folder, frozen, limit_edits=args.edit_budget)
+    report = transfer(
+        folder,
+        frozen,
+        limit_edits=args.edit_budget,
+        cohort=2 if args.refine else int(args.edit_budget),
+    )
     (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     for domain, stats in report.items():
         print(domain, stats["totals"])
