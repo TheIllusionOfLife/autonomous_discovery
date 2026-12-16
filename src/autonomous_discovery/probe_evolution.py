@@ -300,17 +300,74 @@ def experiment(root: Path, live: bool, *, mutations: bool = False) -> dict:
     return summary
 
 
+# Pin the four winners before opening a final pair of cohorts. This comparison
+# can run independently of Ollama and the original local generation records.
+FROZEN = {
+    "fresh": ("n * (c // 2) + t", "c * t"),
+    "memory": ("n * c * t + (c % 2)", "c * c + t"),
+    "restart": ("n * (c - -1) + t", "c * t"),
+    "inherit": ("c * n * ((t - c) // 2) * c + t", "c * 2 + n"),
+    "collision": COLLISION,
+}
+
+
+def confirmation_cases(space: Space, split: str) -> Cases:
+    if split == "test":
+        return [
+            (target, tuple(random.Random(2100 + b).sample(range(121), 121)[:3]))
+            for b in range(64, 75)
+            for target in partition(space, b)[1]
+        ]
+    used = {t for b in range(32) for t in partition(space, b)[0]}
+    for replicate in (False, True):
+        used.update(t for t, _ in cases(space, "transfer", replicate=replicate))
+    tasks = []
+    for i, op in enumerate(("+", "-", "*")):
+        pool = sorted(set(np.flatnonzero(space.roots == op).tolist()) - used)
+        chosen = random.Random(94000 + i).sample(pool, 440)
+        for b in range(11):
+            start = tuple(random.Random(95000 + b).sample(range(121), 3))
+            tasks.extend((t, start) for t in chosen[40 * b : 40 * b + 40])
+    return tasks
+
+
+def confirm(root: Path) -> dict:
+    space = catalogue()
+    root.mkdir(exist_ok=True, parents=True)
+    report = {}
+    for split in ("test", "transfer"):
+        data = confirmation_cases(space, split)
+        rows = {k: evaluate(space.values, data, program) for k, program in FROZEN.items()}
+        (root / f"{split}.json").write_text(compact(rows) + "\n")
+        scores = {k: [int(r["hit"]) for r in traces] for k, traces in rows.items()}
+        report[split] = dict(
+            hits={k: sum(v) for k, v in scores.items()},
+            inherit_vs={
+                k: paired(scores["inherit"], v) for k, v in scores.items() if k != "inherit"
+            },
+        )
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--confirm", action="store_true", help="score pinned rules without a model"
+    )
     parser.add_argument("--live", action="store_true")
     parser.add_argument(
         "--mutations", action="store_true", help="secondary search using first proposals"
     )
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "evolution"
-    report = json.dumps(experiment(root, args.live, mutations=args.mutations), indent=2)
-    if args.mutations:
-        root = root / "mutations"
+    if args.confirm:
+        root = root / "confirmation"
+        result = confirm(root)
+    else:
+        result = experiment(root, args.live, mutations=args.mutations)
+        if args.mutations:
+            root = root / "mutations"
+    report = json.dumps(result, indent=2)
     (root / "summary.json").write_text(report + "\n")
     print(report)
 
