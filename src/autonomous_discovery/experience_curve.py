@@ -102,6 +102,26 @@ def design(memory: np.ndarray, order: list[int], budget: int) -> list[int]:
     return selected
 
 
+def diverse(values: np.ndarray, initial: list[int], choices: list[int], budget: int) -> list[int]:
+    """Without experience, greedily maximize distinguishable catalogue signatures."""
+    ids = np.zeros(len(values), dtype=np.int64)
+    width = int(np.ptp(values)) + 1
+
+    def signatures(point: int) -> np.ndarray:
+        return ids * width + values[:, point]
+
+    for p in initial:
+        ids = np.unique(signatures(p), return_inverse=True)[1]
+    order = choices.copy()
+    selected = []
+    for _ in range(budget):
+        point = max(order, key=lambda p: len(np.unique(signatures(p))))
+        ids = np.unique(signatures(point), return_inverse=True)[1]
+        order.remove(point)
+        selected.append(point)
+    return selected
+
+
 def identify(
     values: np.ndarray,
     task: int,
@@ -110,9 +130,12 @@ def identify(
     *,
     active: bool = False,
     trace: list[int] | None = None,
+    preference: list[int] | None = None,
 ) -> int:
     ids = survivors(values, task, initial)
     remaining = [p for p in range(values.shape[1]) if p not in initial]
+    if preference:
+        remaining = preference + [p for p in remaining if p not in preference]
     for p in extra:
         if active and len(ids) > 1:
             # Minimize expected surviving set size for a uniform candidate prior.
@@ -136,18 +159,30 @@ def evaluate(space: Space, block: int) -> dict:
     order = rng.sample(range(len(GRID)), len(GRID))
     initial, choices = order[:3], order[3:]
     strategies = {}
-    for label in ("0", "8", "32", "128", "shuffled", "active"):
-        n = 128 if label == "shuffled" else 0 if label == "active" else int(label)
+    sizes = {"0": 0, "8": 8, "32": 32, "128": 128, "shuffled": 128, "active": 0}
+    if block >= BLOCKS:
+        sizes.update(diverse=0, active_memory=128)
+    for label, n in sizes.items():
         memory = mistakes(space.values, source[:n], initial)
         if label == "shuffled":
             # Relabel locations jointly, preserving all overlap between failure sets.
             memory[:, choices] = memory[:, rng.sample(choices, len(choices))]
-        extra = design(memory, choices, 3)
+        extra = (
+            diverse(space.values, initial, choices, 3)
+            if label == "diverse"
+            else design(memory, choices, 3)
+        )
         correct, probes = [], []
         for task in test:
             trace = initial.copy()
             answer = identify(
-                space.values, task, initial, extra, active=label == "active", trace=trace
+                space.values,
+                task,
+                initial,
+                extra,
+                active=label in ("active", "active_memory"),
+                trace=trace,
+                preference=extra if label == "active_memory" else None,
             )
             correct.append(task == answer)
             probes.append(trace)
@@ -155,9 +190,8 @@ def evaluate(space: Space, block: int) -> dict:
     return dict(source=source, test=test, strategies=strategies)
 
 
-def main() -> None:
-    space = catalogue()
-    blocks = [evaluate(space, b) for b in range(BLOCKS)]
+def run(space: Space, start: int, name_prefix: str) -> None:
+    blocks = [evaluate(space, b) for b in range(start, start + BLOCKS)]
     summary = {}
     for name in blocks[0]["strategies"]:
         counts = np.array([b["strategies"][name]["correct"] for b in blocks])
@@ -172,9 +206,15 @@ def main() -> None:
     root = ProjectConfig().data_processed_dir / "transfer"
     root.mkdir(parents=True, exist_ok=True)
     result = dict(programs=len(space.formulas), summary=summary, blocks=blocks)
-    (root / "curve.json").write_text(json.dumps(result) + "\n")
-    print(len(space.formulas), "programs")
+    (root / f"{name_prefix}.json").write_text(json.dumps(result) + "\n")
+    print(name_prefix, len(space.formulas), "programs")
     print(json.dumps(summary, indent=2))
+
+
+def main() -> None:
+    space = catalogue()
+    run(space, 0, "curve")
+    run(space, BLOCKS, "replication")
 
 
 if __name__ == "__main__":
