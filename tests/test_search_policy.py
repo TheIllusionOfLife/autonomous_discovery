@@ -88,3 +88,27 @@ def test_selection_freezes_on_validation_only() -> None:
         )["memory"]
         == policy.GREEDY
     )
+
+
+def test_secondary_equal_edit_budget_follows_same_steps_until_last_clip() -> None:
+    start = policy.STARTS[0]
+
+    def assess(p):
+        return len(p[0]) % 11
+
+    for depth, last in ((1, 1), (2, 2), (3, 2)):
+        rule = ("f", str(depth))
+        full = policy.optimize(rule, start, assess, 61)
+        fixed = policy.optimize(rule, start, assess, 61, limit_edits=True)
+        assert sum(r["depth"] for r in fixed[1:]) == 32
+        assert fixed[-1]["depth"] == last and len(fixed) == 1 + (32 + depth - 1) // depth
+        assert [r["program"] for r in fixed[:-1]] == [r["program"] for r in full[: len(fixed) - 1]]
+
+
+def test_transfer_never_sees_outcomes_on_scoring_panel() -> None:
+    train, test = policy.panels("subsets", 12)
+    constant = (np.zeros_like(test[0]), test[1])
+    left = policy.contest(train, test, 1)(policy.GREEDY)
+    right = policy.contest(train, constant, 1)(policy.GREEDY)
+    assert left["history"] == right["history"] and left["program"] == right["program"]
+    assert right["score"] == 1 and left["score"] > 1
