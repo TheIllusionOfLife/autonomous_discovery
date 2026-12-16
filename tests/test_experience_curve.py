@@ -54,3 +54,28 @@ def test_locked_curve_keeps_common_budget_and_targets(space) -> None:
         assert len(row["probes"]) == 120
         assert all(len(p) == len(set(p)) == 6 for p in row["probes"])
     assert result == curve.evaluate(space, 0)
+
+
+def test_fresh_replication_and_strong_no_history_design(space) -> None:
+    first = {j for b in range(16) for j in curve.partition(space, b)[1]}
+    fresh = [j for b in range(16, 32) for j in curve.partition(space, b)[1]]
+    assert len(set(fresh)) == 1920 and first.isdisjoint(fresh)
+    # Point 1 is redundant with 0, point 2 creates two additional signatures.
+    values = np.array([[0, 0, 1], [0, 0, 2], [1, 1, 1], [1, 1, 2]])
+    assert curve.diverse(values, [0], [1, 2], 1) == [2]
+    result = curve.evaluate(space, 16)
+    arms = result["strategies"]
+    assert set(arms) == {"0", "8", "32", "128", "shuffled", "active", "diverse", "active_memory"}
+    assert len(set(map(tuple, arms["diverse"]["probes"]))) == 1
+    assert all(
+        p[:3] == arms["0"]["probes"][0][:3] and len(set(p)) == 6
+        for arm in arms.values()
+        for p in arm["probes"]
+    )
+
+
+def test_memory_breaks_active_ties_only() -> None:
+    values = np.array([[0, 0, 0], [0, 1, 0], [0, 0, 1], [0, 1, 1]])
+    trace = []
+    curve.identify(values, 2, [0], [2], active=True, trace=trace, preference=[2, 1])
+    assert trace == [2]
