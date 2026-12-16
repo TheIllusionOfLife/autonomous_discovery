@@ -78,3 +78,15 @@ def test_audit_rejects_unproved_winners_and_preserves_failed_seeds(monkeypatch) 
     monkeypatch.setattr(trial, "prove", lambda rules: [False] * len(rules))
     with pytest.raises(ValueError, match="proof"):
         trial.audit([record], [])
+
+
+def test_symbolic_search_combines_complementary_conditions_without_holdout() -> None:
+    from autonomous_discovery.guard_trial import synthesize
+
+    solution = synthesize(training())
+    assert solution["atoms"] == 80
+    assert solution["pairs"] == 3160
+    assert solution["single_saved"] == 516
+    assert solution["saved"] == 596
+    assert fit(solution["winner"], training()) == {"saved": 596}
+    assert " or " in solution["winner"]
