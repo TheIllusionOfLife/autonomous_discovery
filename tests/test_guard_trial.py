@@ -55,3 +55,26 @@ def test_no_proven_suggestion_means_no_omission(monkeypatch) -> None:
     assert report["winner"] is None and report["saved"] == 0
     with pytest.raises(ValueError):
         trial.search(lambda *_: ["degree < room"], seed=1)
+
+
+def test_audit_rejects_unproved_winners_and_preserves_failed_seeds(monkeypatch) -> None:
+    from autonomous_discovery import guard_trial as trial
+
+    def entry(source):
+        return {"seed": 1, "winner": source}
+
+    record = dict(
+        model=trial.MODEL,
+        schedule=[*trial.POLICY.weights, 0, 1],
+        search=entry(None),
+        control=entry("degree > room"),
+    )
+    monkeypatch.setattr(trial, "prove", lambda rules: [True] * len(rules))
+    result = trial.audit([record], [(4, [5, 7, 9])])
+    assert result[4]["search-1"]["saved"] == 0
+    assert result[4]["control-1"]["saved"] <= result[4]["limit"]["saved"]
+    with pytest.raises(ValueError):
+        trial.audit([record, record], [])
+    monkeypatch.setattr(trial, "prove", lambda rules: [False] * len(rules))
+    with pytest.raises(ValueError, match="proof"):
+        trial.audit([record], [])
