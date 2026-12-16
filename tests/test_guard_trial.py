@@ -25,3 +25,33 @@ def test_evaluation_accounts_for_every_omitted_measurement() -> None:
     assert r["strong"]["improved"] > 0
     with pytest.raises(ValueError, match="unsafe"):
         evaluate(8, [5], {"bad": Guard.parse("room > 0")})
+
+
+def test_feedback_search_and_replay_keep_model_text_out_of_proofs(monkeypatch) -> None:
+    from autonomous_discovery import guard_trial as trial
+
+    history = []
+
+    def generate(prompt, seed):
+        history.append(prompt)
+        return ["degree > room", "room >= 1", "not code", "last < width"]
+
+    monkeypatch.setattr(trial, "prove", lambda expressions: [True] * len(expressions))
+    report = trial.search(generate, seed=12)
+    assert len(history) == 3 and "witness" in history[1]
+    assert "room < pending + degree" not in history[0]
+    assert len(report["attempts"]) == 12
+    assert report["winner"] == "degree > room"
+    assert report["attempts"][1]["rejected"] == "observed"
+    assert report["attempts"][2]["rejected"] == "syntax"
+    assert report == trial.search(trial.replay(report), seed=12)
+
+
+def test_no_proven_suggestion_means_no_omission(monkeypatch) -> None:
+    from autonomous_discovery import guard_trial as trial
+
+    monkeypatch.setattr(trial, "prove", lambda expressions: [False] * len(expressions))
+    report = trial.search(lambda *_: ["room < degree"] * 4, seed=1)
+    assert report["winner"] is None and report["saved"] == 0
+    with pytest.raises(ValueError):
+        trial.search(lambda *_: ["degree < room"], seed=1)
