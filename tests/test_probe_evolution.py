@@ -1,0 +1,77 @@
+"""Frozen score-program search on the catalogue from the experience pilot."""
+
+import numpy as np
+import pytest
+
+from autonomous_discovery import experience_curve as old
+from autonomous_discovery import probe_evolution as evo
+
+
+def test_locked_splits_do_not_recycle_old_targets_or_arithmetic_sources() -> None:
+    space = old.catalogue()
+    earlier = [old.partition(space, i) for i in range(32)]
+    used = {t for pair in earlier for tasks in pair for t in tasks}
+    dev, selection, test, transfer = (evo.cases(space, s) for s in evo.SPLITS)
+    assert [len(s) for s in (dev, selection, test, transfer)] == [480, 1920, 1920, 1920]
+    ids = [{t for t, _ in cases} for cases in (dev, selection, test, transfer)]
+    assert not (ids[2] | ids[3]) & used
+    assert set(space.roots[list(ids[3])]) == {"+", "-", "*"}
+    assert len(set.union(*ids)) == 6240
+    assert all(len(set(points)) == 3 for _, points in test + transfer)
+
+
+def test_uniform_collision_control_matches_original_and_uses_six_distinct_points() -> None:
+    space = old.catalogue()
+    data = evo.cases(space, "dev")[::21]
+    results = evo.evaluate(space.values, data, evo.COLLISION)
+    for (t, start), row in zip(data, results, strict=True):
+        previous = list(start)
+        winner = old.identify(space.values, t, list(start), [0, 1, 2], active=True, trace=previous)
+        assert winner == row["answer"]
+        assert len(set(row["points"])) == 6
+        assert row["points"][:3] == list(start)
+    assert evo.evaluate(space.values, data, ("-c*c", "0")) == results
+
+
+def test_bucket_scores_use_only_the_current_partition() -> None:
+    # Queries split candidates 3+1 or 2+2. Primary ties, secondary prefers balance.
+    values = np.array([[0, 0], [0, 1], [0, 0], [1, 1]])
+    assert evo.choose(values, [0, 1], ("1", "-c*c"), 3) == 1
+    assert evo.choose(values, [0, 1], ("1", "0"), 3) == 0
+    assert evo.choose(values, [0, 1], ("c*c", "0"), 3) == 0
+    for code in ("n//0", "open('x')", "label", "c**2", "c//(t-1)"):
+        with pytest.raises(ValueError):
+            evo.validate((code, "0"))
+
+
+def test_identical_first_generation_then_isolated_feedback_and_no_invalid_retry() -> None:
+    calls = []
+
+    def ask(prompt, seed, fields):
+        calls.append((prompt, seed))
+        return {"primary": "c" if len(calls) == 1 else "bad", "secondary": "0"}
+
+    def assess(program):
+        return 23
+
+    result = evo.search(ask, assess, 0)
+    assert len(calls) == 2 * evo.ROUNDS - 1
+    assert "23" not in calls[0][0]
+    assert len(result["fresh"]) == len(result["memory"]) == evo.ROUNDS
+    assert result["fresh"][0] == result["memory"][0]
+    for i in range(1, evo.ROUNDS):
+        pair = calls[2 * i - 1 : 2 * i + 1]
+        assert pair[0][1] == pair[1][1]
+        assert sum("23" in p for p, _ in pair) == 1
+        assert sum(calls[0][0] == p for p, _ in pair) == 1
+        assert result["fresh"][i]["score"] is None
+        assert result["memory"][i]["score"] is None
+
+
+def test_selection_uses_earliest_best_and_paired_outcomes() -> None:
+    rows = [dict(program=("1", "0"), score=1), dict(program=("2", "0"), score=1)]
+    assert evo.best(rows) == ("1", "0")
+    assert evo.best([dict(program=("bad", ""), score=None)]) == evo.FALLBACK
+    assert evo.paired([1, 0, 1, 1], [0, 1, 1, 0]) == dict(wins=2, losses=1)
+    with pytest.raises(ValueError):
+        evo.paired([1], [])
