@@ -144,3 +144,17 @@ def test_invalid_initial_program_uses_same_first_index_fallback_without_resampli
     for reply in ({}, {"primary": "c // (t+1)", "secondary": "c"}):
         rows = evo.mutate_search(evo.initial(reply), assess, 2)
         assert rows["fresh"][0]["program"] == rows["memory"][0]["program"] == evo.FALLBACK
+
+
+def test_frozen_confirmation_cannot_reuse_either_holdout_or_prior_tasks() -> None:
+    space = old.catalogue()
+    used = {t for block in range(32) for tasks in old.partition(space, block) for t in tasks}
+    for s in ("test", "transfer"):
+        for second in (False, True):
+            used.update(t for t, _ in evo.cases(space, s, replicate=second))
+    for s in ("test", "transfer"):
+        data = evo.confirmation_cases(space, s)
+        targets = {t for t, _ in data}
+        assert len(targets) == len(data) == 1320
+        assert not used & targets
+        used.update(targets)
