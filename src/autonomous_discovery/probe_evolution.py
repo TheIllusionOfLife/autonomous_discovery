@@ -34,22 +34,29 @@ type Program = tuple[str, str]
 type Cases = list[tuple[int, tuple[int, ...]]]
 
 
-def cases(space: Space, split: str) -> Cases:
+def cases(space: Space, split: str, *, replicate: bool = False) -> Cases:
     if split == "transfer":
         excluded = {t for block in range(32) for t in partition(space, block)[0]}
         pools = []
         for i, op in enumerate(("+", "-", "*")):
             pool = sorted(set(np.flatnonzero(space.roots == op).tolist()) - excluded)
-            pools.append(random.Random(81100 + i).sample(pool, 640))
+            # Preserve the first sample exactly (random.sample may depend on k).
+            rng = random.Random(81100 + i)
+            original = rng.sample(pool, 640)
+            pools.append(
+                rng.sample(sorted(set(pool) - set(original)), 640) if replicate else original
+            )
         result = []
         for block in range(16):
-            start = tuple(random.Random(83100 + block).sample(range(121), 3))
+            start = tuple(random.Random(83100 + block + 16 * replicate).sample(range(121), 3))
             for pool in pools:
                 result.extend((t, start) for t in pool[40 * block : 40 * block + 40])
         return result
     blocks = {"dev": range(4), "selection": range(16, 32), "test": range(32, 48)}[split]
     result = []
     for block in blocks:
+        if replicate and split == "test":
+            block += 16
         start = tuple(random.Random(2100 + block).sample(range(121), 121)[:3])
         result.extend((t, start) for t in partition(space, block)[1])
     return result
@@ -159,6 +166,57 @@ def search(ask: Ask, assess: Callable[[Program], int], run: int) -> dict:
     return arms
 
 
+def mutate(parent: Program, seed: int) -> Program:
+    """Locally replace a random AST subtree or extend it with one operation."""
+    rng = random.Random(seed)
+    index = rng.randrange(2)
+    tree = ast.parse(parent[index], mode="eval")
+    nodes = [
+        (owner, key)
+        for owner in ast.walk(tree)
+        for key, child in ast.iter_fields(owner)
+        if isinstance(child, ast.expr)
+    ]
+    owner, key = rng.choice(nodes)
+    original = getattr(owner, key)
+    leaf = ast.parse(rng.choice(["c", "n", "t", "1", "2"]), mode="eval").body
+    op = rng.choice([ast.Add, ast.Sub, ast.Mult])()
+    replacement = rng.choice(
+        [
+            leaf,
+            ast.BinOp(original, op, leaf),
+            ast.BinOp(leaf, op, original),
+            ast.UnaryOp(ast.USub(), original),
+        ]
+    )
+    setattr(owner, key, replacement)
+    parts = list(parent)
+    parts[index] = ast.unparse(tree)
+    return parts[0], parts[1]
+
+
+def mutate_search(
+    start: Program,
+    assess: Callable[[Program], int],
+    run: int,
+    patch: Callable[[Program, int], Program] = mutate,
+) -> dict:
+    first = dict(program=start, score=assess(start))
+    arms = {"fresh": [first], "memory": [first]}
+    for i in range(32):
+        for arm in ("fresh", "memory"):
+            parent = start if arm == "fresh" else best(arms[arm])
+            candidate = patch(parent, 90000 + 100 * run + i)
+            try:
+                validate(candidate)
+            except ValueError:
+                score = None
+            else:
+                score = assess(candidate)
+            arms[arm].append(dict(program=candidate, score=score))
+    return arms
+
+
 def best(rows: list[dict]) -> Program:
     valid = [row for row in rows if row["score"] is not None]
     return max(valid, key=lambda row: row["score"])["program"] if valid else FALLBACK
@@ -193,9 +251,11 @@ def freeze_and_test(runs: list[dict], hits: Callable[[str, Program], list[int]])
     return result
 
 
-def experiment(root: Path, live: bool) -> dict:
+def experiment(root: Path, live: bool, *, mutations: bool = False) -> dict:
     space = catalogue()
-    data = {s: cases(space, s) for s in SPLITS}
+    data = {s: cases(space, s, replicate=mutations) for s in SPLITS}
+    output = root / "mutations" if mutations else root
+    output.mkdir(exist_ok=True, parents=True)
 
     @cache
     def hits(split: str, program: Program) -> list[int]:
@@ -206,9 +266,20 @@ def experiment(root: Path, live: bool) -> dict:
     for run in range(RUNS):
         folder = root / f"seed{run}"
         ask = recorder(folder, live=live)
-        result = search(ask, lambda p: sum(hits("dev", p)), run)
+
+        def assess(p: Program) -> int:
+            return sum(hits("dev", p))
+
+        if mutations:
+            reply = ask(PROMPT, 73100 + 100 * run, ("primary", "secondary"))
+            start = (reply["primary"], reply["secondary"])
+            result = mutate_search(start, assess, run)
+        else:
+            result = search(ask, assess, run)
         runs.append(result)
-        (folder / "run.json").write_text(json.dumps(result, indent=2) + "\n")
+        target = output / f"seed{run}"
+        target.mkdir(exist_ok=True)
+        (target / "run.json").write_text(json.dumps(result, indent=2) + "\n")
         print("Completed search", run, flush=True)
     summary = freeze_and_test(runs, hits)
     for split in ("test", "transfer"):
@@ -216,16 +287,21 @@ def experiment(root: Path, live: bool) -> dict:
             name: evaluate(space.values, data[split], program)
             for name, program in (CONTROLS | summary["frozen"]).items()
         }
-        (root / f"{split}.json").write_text(compact(traces) + "\n")
+        (output / f"{split}.json").write_text(compact(traces) + "\n")
     return summary
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument(
+        "--mutations", action="store_true", help="secondary search using first proposals"
+    )
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "evolution"
-    report = json.dumps(experiment(root, args.live), indent=2)
+    report = json.dumps(experiment(root, args.live, mutations=args.mutations), indent=2)
+    if args.mutations:
+        root = root / "mutations"
     (root / "summary.json").write_text(report + "\n")
     print(report)
 
