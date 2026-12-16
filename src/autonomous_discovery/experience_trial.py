@@ -176,8 +176,30 @@ def solve(ask: Ask, law: Law, seed: int, notes: str, program: Program) -> dict:
     )
 
 
-def run_block(ask: Ask, block: int) -> dict:
-    source, near, far = split(block)
+def calibration() -> tuple[list[Law], list[Law], list[Law]]:
+    """Exploratory easier block selected after inspecting pilot block zero."""
+
+    def task(family: str, formula: str) -> Law:
+        fn = expression(formula)
+        return Law(family, tuple(fn(x=x, y=y) for x, y in GRID))
+
+    source = [task("affine", s) for s in ("x", "y", "x+1", "2*y", "x-y", "x+y+1")]
+    near = [task("affine", s) for s in ("y-1", "2*x+1")]
+    far = [
+        task(name, formula + offset)
+        for name, formula in (
+            ("product", "x*y"),
+            ("xor", "(x^y)"),
+            ("distance", "abs(x-y)"),
+            ("min", "min(x,y)"),
+        )
+        for offset in ("", "+1")
+    ]
+    return source, near, far
+
+
+def run_block(ask: Ask, block: int, *, diagnostic: bool = False) -> dict:
+    source, near, far = calibration() if diagnostic else split(block)
     base = 64000 + 1000 * block
     history = [solve(ask, t, base + 2 * i, "", DEFAULT) for i, t in enumerate(source)]
     # Only the same observable experience is available for B, C and D.
@@ -335,12 +357,17 @@ def costs(folder: Path, result: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="fill missing local Ollama calls")
+    parser.add_argument(
+        "--calibration", action="store_true", help="only run the easier diagnostic"
+    )
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "transfer"
+    if args.calibration:
+        root = root / "calibration"
     rows = []
-    for block in range(3):
+    for block in [3] if args.calibration else range(3):
         folder = root / f"block{block}"
-        result = run_block(recorder(folder, live=args.live), block)
+        result = run_block(recorder(folder, live=args.live), block, diagnostic=args.calibration)
         result["costs"] = costs(folder, result)
         (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         rows.extend(result["rows"])
