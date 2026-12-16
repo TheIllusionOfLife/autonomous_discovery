@@ -1,0 +1,90 @@
+"""Executable search policies, paired search budgets and blinded transfer."""
+
+import numpy as np
+import pytest
+
+from autonomous_discovery import probe_evolution as evo
+from autonomous_discovery import search_policy as policy
+
+
+def test_greedy_and_restart_are_exact_previous_searches() -> None:
+    def assess(p):
+        return len(p[0]) % 13
+
+    start = ("n * (c - 1) + t", "c * t")
+    old = evo.mutate_search(start, assess, 3)
+    for rule, key in ((policy.GREEDY, "memory"), (policy.RESTART, "fresh")):
+        trace = policy.optimize(rule, start, assess, 3)
+        assert len(trace) == 33
+        assert [(r["program"], r["score"]) for r in trace] == [
+            (r["program"], r["score"]) for r in old[key]
+        ]
+
+
+def test_policy_changes_parent_and_edit_count_without_extra_scores() -> None:
+    calls = []
+
+    def assess(p):
+        calls.append(p)
+        return 2
+
+    trace = policy.optimize(("a * -1", "4"), ("1", "0"), assess, 7)
+    assert trace[1]["depth"] == 3
+    assert trace[2]["parent"] == 1
+    assert 1 <= len(calls) <= 33
+    assert all(row["parent"] < i for i, row in enumerate(trace[1:], 1))
+    for rule in (("score", "1"), ("f", "c"), ("open('x')", "1"), ("f//a", "1")):
+        with pytest.raises(ValueError):
+            policy.validate(rule)
+
+
+def test_proposals_receive_only_own_prior_scores_and_consume_invalid_slots() -> None:
+    calls = []
+
+    def ask(prompt, seed, fields):
+        calls.append((prompt, seed))
+        return {"rank": "f", "depth": "2"} if len(calls) == 1 else {}
+
+    runs = policy.propose(ask, lambda p: 719, 1)
+    assert len(calls) == 7
+    assert "719" not in calls[0][0]
+    for i in (1, 3, 5):
+        pair = calls[i : i + 2]
+        assert pair[0][1] == pair[1][1]
+        assert sum("719" in p for p, _ in pair) == 1
+        assert sum(p == calls[0][0] for p, _ in pair) == 1
+    assert runs["memory"][0] == runs["fresh"][0]
+    assert all(len(v) == 4 and v[1]["score"] is None for v in runs.values())
+
+
+def test_panels_are_independent_and_full_evaluation_charges_six_probes() -> None:
+    tables = set()
+    for name in policy.DOMAINS:
+        for run in range(16):
+            fit, test = policy.panels(name, run)
+            assert fit[0].shape == test[0].shape == (256, 18)
+            assert len(fit[1]) == 48 and len(test[1]) == 256
+            for table, data in (fit, test):
+                assert {p for _, p in data} == {(0, 1, 2)}
+                assert table.tobytes() not in tables
+                tables.add(table.tobytes())
+        assert np.array_equal(policy.panels(name, 15)[1][0], test[0])
+        rows = evo.evaluate(*test, evo.COLLISION)
+        assert all(len(set(r["points"])) == 6 for r in rows)
+        assert [r["target"] for r in rows] == list(range(256))
+
+
+def test_selection_freezes_on_validation_only() -> None:
+    runs = [
+        {arm: [dict(program=(str(i), "1"), score=1)] for arm in ("memory", "fresh")}
+        for i in range(4)
+    ]
+    frozen = policy.freeze(runs, lambda p: int(p[0] == "2"))
+    assert frozen["memory"] == frozen["fresh"] == ("2", "1")
+    assert (
+        policy.freeze(
+            [{arm: [dict(program=("bad", ""), score=None)] for arm in ("memory", "fresh")}],
+            lambda p: 0,
+        )["memory"]
+        == policy.GREEDY
+    )
