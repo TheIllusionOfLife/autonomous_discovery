@@ -166,6 +166,15 @@ def search(ask: Ask, assess: Callable[[Program], int], run: int) -> dict:
     return arms
 
 
+def initial(reply: dict[str, str]) -> Program:
+    program = reply.get("primary", ""), reply.get("secondary", "")
+    try:
+        validate(program)
+    except ValueError:
+        return FALLBACK
+    return program
+
+
 def mutate(parent: Program, seed: int) -> Program:
     """Locally replace a random AST subtree or extend it with one operation."""
     rng = random.Random(seed)
@@ -272,7 +281,7 @@ def experiment(root: Path, live: bool, *, mutations: bool = False) -> dict:
 
         if mutations:
             reply = ask(PROMPT, 73100 + 100 * run, ("primary", "secondary"))
-            start = (reply["primary"], reply["secondary"])
+            start = initial(reply)
             result = mutate_search(start, assess, run)
         else:
             result = search(ask, assess, run)
