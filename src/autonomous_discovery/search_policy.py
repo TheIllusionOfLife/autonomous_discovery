@@ -53,13 +53,18 @@ def validate(rule: Rule) -> None:
         expression(code)(f=1, b=1, a=1, u=0, l=1, s=0, r=32)
 
 
-def optimize(rule: Rule, start: evo.Program, assess: Fitness, run: int) -> list[dict]:
+def optimize(
+    rule: Rule, start: evo.Program, assess: Fitness, run: int, *, limit_edits: bool = False
+) -> list[dict]:
     validate(rule)
     rank, depth = map(expression, rule)
     rows = [dict(program=start, score=assess(start), uses=0)]
     high = rows[0]["score"]
     improved = 0
+    remaining = 32
     for step in range(1, 33):
+        if remaining == 0:
+            break
         states = {
             j: dict(
                 f=row["score"],
@@ -75,6 +80,9 @@ def optimize(rule: Rule, start: evo.Program, assess: Fitness, run: int) -> list[
         }
         parent = max(states, key=lambda j: rank(**states[j]))
         count = max(1, min(3, depth(**states[parent])))
+        if limit_edits:
+            count = min(count, remaining)
+            remaining -= count
         rows[parent]["uses"] += 1
         child = rows[parent]["program"]
         for edit in range(count):
@@ -150,7 +158,9 @@ def panels(domain: str, run: int) -> tuple[Table, Table]:
     return table(True), table(False)
 
 
-def contest(fit: Table, test: Table, run: int) -> Callable[[Rule], dict]:
+def contest(
+    fit: Table, test: Table, run: int, *, limit_edits: bool = False
+) -> Callable[[Rule], dict]:
     """A new search for every rule on a common founder and common random edits."""
 
     @cache
@@ -163,7 +173,7 @@ def contest(fit: Table, test: Table, run: int) -> Callable[[Rule], dict]:
 
     @cache
     def play(rule: Rule) -> dict:
-        history = optimize(rule, STARTS[run % 4], fitness, run)
+        history = optimize(rule, STARTS[run % 4], fitness, run, limit_edits=limit_edits)
         program = evo.best(history)
         rows = outcome(program)
         return dict(program=program, score=sum(r["hit"] for r in rows), history=history, rows=rows)
@@ -205,7 +215,7 @@ def learn(folder: Path, live: bool) -> dict:
     return frozen
 
 
-def transfer(folder: Path, frozen: dict[str, Rule]) -> dict:
+def transfer(folder: Path, frozen: dict[str, Rule], *, limit_edits: bool = False) -> dict:
     rank, depth = frozen["memory"]
     rules = dict(
         **frozen,
@@ -220,8 +230,13 @@ def transfer(folder: Path, frozen: dict[str, Rule]) -> dict:
     for domain in DOMAINS:
         results = {k: [] for k in [*rules, "collision", "previous"]}
         for i in range(16):
-            fit, test = panels(domain, i)
-            play = contest(fit, test, 100 + 16 * DOMAINS.index(domain) + i)
+            fit, test = panels(domain, i + 16 * limit_edits)
+            play = contest(
+                fit,
+                test,
+                100 + 16 * DOMAINS.index(domain) + i + 32 * limit_edits,
+                limit_edits=limit_edits,
+            )
             runs = {k: play(rule) for k, rule in rules.items()}
             for name, program in (
                 ("collision", evo.COLLISION),
@@ -240,14 +255,30 @@ def transfer(folder: Path, frozen: dict[str, Rule]) -> dict:
     return report
 
 
+# Both arms independently selected this exact rule. Pin it for offline transfer.
+PINNED = ("b - f + a - u + l + s", "min(3, max(1, abs(f - b) + s))")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--live", action="store_true")
+    mode.add_argument("--pinned", action="store_true", help="reproduce transfer without Ollama")
+    mode.add_argument(
+        "--edit-budget",
+        action="store_true",
+        help="pinned sensitivity run on fresh panels with 32 total edits",
+    )
     args = parser.parse_args()
     folder = ProjectConfig().data_processed_dir / "search_policy"
-    frozen = learn(folder, args.live)
+    if args.pinned or args.edit_budget:
+        frozen = {"fresh": PINNED, "memory": PINNED}
+        folder = folder / ("edits" if args.edit_budget else "pinned")
+        folder.mkdir(parents=True, exist_ok=True)
+    else:
+        frozen = learn(folder, args.live)
     print("Frozen", frozen, flush=True)
-    report = transfer(folder, frozen)
+    report = transfer(folder, frozen, limit_edits=args.edit_budget)
     (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     for domain, stats in report.items():
         print(domain, stats["totals"])
