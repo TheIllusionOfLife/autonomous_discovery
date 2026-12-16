@@ -6,6 +6,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from functools import cache, lru_cache
 from hashlib import sha256
+from itertools import combinations
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
@@ -254,9 +255,47 @@ def random_batch(seed: int) -> Callable:
     return batch
 
 
-def audit(records: list[dict], cases: Iterable[tuple[int, Iterable[int]]]) -> dict:
+def synthesize(rows: Rows) -> dict:
+    """Compare every simple inequality and every disjunction of two distinct ones.
+
+    A disjunction containing a refuted inequality inherits its witness. Only
+    the winning expression needs a separate universal proof before use.
+    """
+    atoms = []
+    for a in State._fields:
+        others = [b for b in State._fields if b != a]
+        atoms.extend(f"{a} < {b}" for b in others)
+        for b, c in combinations(others, 2):
+            atoms.extend([f"{a} < {b} + {c}", f"{b} + {c} < {a}"])
+
+    hits = {}
+    for source in atoms:
+        if "rejected" not in fit(source, rows):
+            guard = Guard.parse(source)
+            hits[source] = {i for i, (state, _) in enumerate(rows) if guard(state)}
+    winner = max(hits, key=lambda s: len(hits[s]), default="0 < 0")
+    best = single = len(hits.get(winner, ()))
+    for a, b in combinations(hits, 2):
+        count = len(hits[a] | hits[b])
+        if count > best:
+            winner, best = f"{a} or {b}", count
+    return dict(
+        winner=winner,
+        saved=best,
+        single_saved=single,
+        atoms=len(atoms),
+        pairs=len(atoms) * (len(atoms) - 1) // 2,
+        surviving_atoms=len(hits),
+    )
+
+
+def audit(
+    records: list[dict], cases: Iterable[tuple[int, Iterable[int]]], *, symbolic: str | None = None
+) -> dict:
     """Freeze winners, prove them again and evaluate each distinct rule once."""
     sources = {"degree": "room < degree", "limit": "room < pending + degree or last < width"}
+    if symbolic is not None:
+        sources["symbolic"] = symbolic
     for record in records:
         if record["model"] != MODEL or record["schedule"] != [
             *POLICY.weights,
@@ -299,7 +338,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.audit:
         records = [json.loads(p.read_text()) for p in args.audit]
-        report = dict(records=records, results=audit(records, held_out()))
+        symbolic = synthesize(training())
+        report = dict(
+            records=records,
+            symbolic=symbolic,
+            results=audit(records, held_out(), symbolic=symbolic["winner"]),
+        )
     else:
         source = propose
         if args.replay:
