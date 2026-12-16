@@ -112,3 +112,27 @@ def test_transfer_never_sees_outcomes_on_scoring_panel() -> None:
     right = policy.contest(train, constant, 1)(policy.GREEDY)
     assert left["history"] == right["history"] and left["program"] == right["program"]
     assert right["score"] == 1 and left["score"] > 1
+
+
+def test_outer_loop_changes_search_rules_not_measurement_programs() -> None:
+    def score(rule):
+        policy.validate(rule)
+        return len(rule[0]) + len(rule[1])
+
+    runs = policy.refine(score, 0)
+    assert len(runs["fresh"]) == len(runs["memory"]) == 13
+    assert runs["fresh"][:2] == runs["memory"][:2]
+    assert runs["fresh"][0]["program"] == policy.PINNED
+    assert all(r["parent"] == 0 for r in runs["fresh"][1:])
+    for i, row in enumerate(runs["memory"][1:], 1):
+        parents = runs["memory"][:i]
+        assert parents[row["parent"]]["program"] == evo.best(parents)
+    assert runs["memory"] != runs["fresh"]
+
+
+def test_new_mutation_alphabet_preserves_old_seed_schedule() -> None:
+    for seed in range(100):
+        assert evo.mutate(policy.STARTS[0], seed) == evo.mutate(
+            policy.STARTS[0], seed, leaves=("c", "n", "t", "1", "2")
+        )
+        policy.validate(evo.mutate(policy.PINNED, seed, leaves=policy.ALPHABET))
