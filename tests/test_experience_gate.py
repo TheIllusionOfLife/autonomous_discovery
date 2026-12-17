@@ -84,3 +84,25 @@ def test_new_cohorts_separate_rank_fit_gate_fit_and_frozen_evaluation() -> None:
         stats = result["summary"]["all"]["gate_4"]
         assert stats["wins"] + stats["ties"] + stats["losses"] == 6
         assert len(stats["block_deltas"]) == 2
+
+
+def test_scale_only_changes_gate_history_and_checks_distilled_rules() -> None:
+    normal = eg.run(3, blocks=1, per_domain=1)
+    extended = eg.run(3, blocks=1, per_domain=1, scale=True)
+    a, b = normal["training"][0], extended["training"][0]
+    assert a["rank_seeds"] == b["rank_seeds"]
+    assert a["weights"] == b["weights"]
+    assert a["gate_seeds"] == b["gate_seeds"][:64]
+    assert len(b["gate_seeds"]) == 512
+    assert b["gates"]["gate_64"] == a["gates"]["gate_64"]
+    for row, old in zip(extended["panels"], normal["panels"], strict=True):
+        assert row["seed"] == old["seed"]
+        assert row["plays"]["gate_64"] == old["plays"]["gate_64"]
+        assert row["costs"]["oracle"] <= row["costs"]["gate_512"]
+        assert row["plays"]["balance_gate"]["strict"] >= 0
+        assert "ideal_gate" in row["costs"]
+    assert b["gates"]["balance_gate"] == dict(
+        column=eg.FEATURES.index("square_gap"), cutoff=0, left=True
+    )
+    with pytest.raises(ValueError):
+        eg.run(0, blocks=1, per_domain=1, scale=True)
