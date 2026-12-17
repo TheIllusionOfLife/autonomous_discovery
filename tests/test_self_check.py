@@ -47,3 +47,42 @@ def test_archive_has_exactly_one_case_per_arm_and_generation(tmp_path) -> None:
     path.write_text(json.dumps(rows[:-1] + rows[:1]))
     with pytest.raises(ValueError):
         sc.read_panel(tmp_path, 0, "route")
+
+
+def test_behavior_probes_distinguish_null_terms_wrong_sign_and_reversals() -> None:
+    assert set(sc.probes(False)).isdisjoint(sc.probes(True))
+    for hidden in [False, True]:
+        assert sc.inspect_rule("g + w - a", "NIID", hidden=hidden)["match"]
+        zero = sc.inspect_rule("100*(w//(u+1))", "?I??", hidden=hidden)
+        assert zero["actual"] == "NNNN" and not zero["match"] and zero["valid"]
+        assert not sc.inspect_rule("-a", "???I", hidden=hidden)["match"]
+        assert sc.inspect_rule("abs(a-8)", "???D", hidden=hidden)["actual"][-1] == "M"
+        assert not sc.inspect_rule("1//0", "????", hidden=hidden)["valid"]
+        assert not sc.inspect_rule("0", "NNNN", hidden=hidden)["match"]
+        assert not sc.inspect_rule("u", "????", hidden=hidden)["match"]
+
+
+def test_matched_repair_prompts_only_treatment_gets_public_measurements() -> None:
+    calls = []
+
+    def ask(prompt, seed, fields):
+        calls.append((prompt, seed, fields))
+        return {"rule": "-u"}
+
+    row = dict(
+        intent="DNNN",
+        parent="a",
+        advice="REWARD",
+        rule="u",
+        target="SECRET",
+        candidate_score=54321,
+        next="FORBIDDEN",
+    )
+    revised = sc.revise(ask, row, 23)
+    assert len(calls) == 2 and calls[0][1:] == calls[1][1:]
+    assert set(revised) == {"retry", "tested"}
+    assert all(r == "-u" for r in revised.values())
+    assert sum("INNN" in p for p, _, _ in calls) == 1
+    for prompt, _, _ in calls:
+        assert "REWARD" in prompt and "DNNN" in prompt
+        assert all(x not in prompt for x in ("SECRET", "54321", "FORBIDDEN"))
