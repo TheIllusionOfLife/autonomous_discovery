@@ -12,6 +12,8 @@ from functools import cache
 from pathlib import Path
 from statistics import mean
 
+import numpy as np
+
 from autonomous_discovery import cross_domain as trial
 from autonomous_discovery import representation as rep
 from autonomous_discovery.config import ProjectConfig
@@ -127,12 +129,80 @@ def fit(root: Path, live: bool) -> dict:
     return frozen
 
 
+def evaluate(root: Path, frozen: dict) -> dict:
+    panels = {}
+    for target in trial.DOMAINS:
+        blocks = frozen[target]
+        if len(blocks) != rep.BLOCKS:
+            raise ValueError("incomplete blocks")
+        arms = {arm: [b[arm] for b in blocks] for arm in blocks[0]}
+        # The previous hand-built control is never part of the model context.
+        arms["cap"] = [f"({p.replace('+-', '-')})-100*100*(u//32)" for p in arms["parent"]]
+        arms["balanced"] = ["-u"] * len(blocks)
+        rules = sorted({rule for items in arms.values() for rule in items})
+        data = []
+        for seed in TEST:
+            task = trial.problem(target, seed, 16)
+            rows = {p: trial.solve(task, p, extended=True) for p in rules}
+            if any(max(rows[p]["uses"]) > 32 for p in arms["cap"]):
+                raise ValueError("cap violated")
+            if target == "compression":
+                raw, pairs = trial.corpus(seed, 16)
+                for row in rows.values():
+                    payload = trial.pack(raw, pairs, row["order"])
+                    if len(payload) != row["cost"] or trial.unpack(payload) != raw:
+                        raise ValueError("invalid compression")
+            data.append(dict(seed=seed, outcomes=rows))
+        (root / f"test_{target}.json").write_text(compact(data) + "\n")
+        panels[target] = {
+            name: np.array(
+                [
+                    [
+                        (trial.reduction(row), max(row["uses"]) >= 48)
+                        for row in (v["outcomes"][rule] for v in data)
+                    ]
+                    for rule in items
+                ]
+            )
+            for name, items in arms.items()
+        }
+    panels["mean"] = {
+        name: np.mean([panel[name] for panel in panels.values()], axis=0)
+        for name in panels[trial.DOMAINS[0]]
+    }
+    contrasts = [
+        ("records2", "alone2"),
+        ("records1", "alone1"),
+        ("records2", "parent"),
+        ("alone2", "parent"),
+        ("records2", "records1"),
+        ("alone2", "alone1"),
+        ("records2", "cap"),
+        ("records2", "balanced"),
+        ("cap", "parent"),
+    ]
+    report = {}
+    for d, values in panels.items():
+        report[d] = dict(
+            reduction={k: float(v[:, :, 0].mean()) for k, v in values.items()},
+            heavy={k: float(v[:, :, 1].mean()) for k, v in values.items()},
+            paired={
+                f"{a}_vs_{b}": rep.paired(values[a][:, :, 0], values[b][:, :, 0])
+                for a, b in contrasts
+            },
+        )
+    (root / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "diagnosis"
-    fit(root, args.live)
+    frozen = fit(root, args.live)
+    for d, result in evaluate(root, frozen).items():
+        print(d, result["paired"]["records2_vs_alone2"], flush=True)
 
 
 if __name__ == "__main__":

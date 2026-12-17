@@ -1,8 +1,12 @@
 """Discovery without revealing the prior hypothesis or the withheld objective."""
 
+import json
 from collections import Counter
 
+import pytest
+
 from autonomous_discovery import cross_domain as trial
+from autonomous_discovery import diagnosis as study
 
 
 def test_recording_raw_steps_does_not_change_search() -> None:
@@ -23,7 +27,6 @@ def record_fixed(task):
 
 
 def test_disjoint_source_only_panels_and_pinned_parents() -> None:
-    from autonomous_discovery import diagnosis as study
 
     assert study.PARENTS["schedule"][2] == "0214"
     for target in trial.DOMAINS:
@@ -41,7 +44,6 @@ def test_disjoint_source_only_panels_and_pinned_parents() -> None:
 
 
 def test_diagnosis_precedes_implementation_and_only_treatment_gets_records() -> None:
-    from autonomous_discovery import diagnosis as study
 
     calls = []
 
@@ -64,7 +66,6 @@ def test_diagnosis_precedes_implementation_and_only_treatment_gets_records() -> 
 
 
 def test_selection_keeps_parent_on_ties_invalid_or_lower_score_and_inherits_winner() -> None:
-    from autonomous_discovery import diagnosis as study
 
     scores = {"w": 2, "g": 3, "a": 3, "s": 1}
     first = study.select("w", "g", scores.__getitem__)
@@ -76,7 +77,6 @@ def test_selection_keeps_parent_on_ties_invalid_or_lower_score_and_inherits_winn
 
 
 def test_two_generations_per_arm_only_inherit_their_own_winner(tmp_path, monkeypatch) -> None:
-    from autonomous_discovery import diagnosis as study
 
     def record(folder, live):
         folder.mkdir(parents=True)
@@ -99,9 +99,6 @@ def test_two_generations_per_arm_only_inherit_their_own_winner(tmp_path, monkeyp
 
 
 def test_holdout_includes_failed_runs_and_audits_fixed_comparators(tmp_path, monkeypatch) -> None:
-    import json
-    import pytest
-    from autonomous_discovery import diagnosis as study
 
     monkeypatch.setattr(study, "TEST", range(15000, 15003))
     monkeypatch.setattr(study.rep, "BLOCKS", 1)
