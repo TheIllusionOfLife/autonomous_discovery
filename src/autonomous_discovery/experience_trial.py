@@ -301,7 +301,7 @@ def request(prompt: str, seed: int, fields: tuple[str, ...]) -> dict:
     )
 
 
-def recorder(folder: Path, *, live: bool) -> Ask:
+def recorder(folder: Path, *, live: bool, choices: dict[str, list[str]] | None = None) -> Ask:
     folder.mkdir(parents=True, exist_ok=True)
     if live:
         models = httpx.get(HOST + "/api/tags", trust_env=False).raise_for_status().json()["models"]
@@ -314,6 +314,8 @@ def recorder(folder: Path, *, live: bool) -> Ask:
         path = folder / f"{index:04}.json"
         index += 1
         payload = request(prompt, seed, fields)
+        for field, allowed in (choices or {}).items():
+            payload["format"]["properties"][field]["enum"] = allowed
         if live and not path.exists():
             reply = (
                 httpx.post(HOST + "/api/chat", json=payload, timeout=180, trust_env=False)
