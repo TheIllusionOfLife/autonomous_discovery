@@ -120,3 +120,15 @@ def test_pooled_calls_share_blind_responses_but_use_own_histories() -> None:
 
 def test_unselected_controls_count_invalid_draws_and_use_all_four_starts() -> None:
     assert trial.initial_rules(["a", "bad", "w", "r"]) == ["a", "-u", "w", "r"]
+
+
+def test_valid_only_selection_does_not_promote_a_failed_run() -> None:
+    invalid = [dict(rule="oops", score=None)]
+    valid = [dict(rule="w", score=10)]
+
+    def select(rule):
+        return int(rule == "-u")
+
+    assert trial.select_runs([invalid, valid], select) == "-u"
+    assert trial.select_runs([invalid, valid], select, valid_only=True) == "w"
+    assert trial.select_runs([invalid], select, valid_only=True) is None
