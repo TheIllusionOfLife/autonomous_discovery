@@ -7,16 +7,21 @@ candidate formulas. Pair one revision with and without execution evidence.
 import argparse
 import json
 import random
+from collections.abc import Callable
 from functools import cache
 from itertools import product
 from pathlib import Path
+
+import numpy as np
 
 from autonomous_discovery import cross_domain as trial
 from autonomous_discovery import diagnosis
 from autonomous_discovery import representation as rep
 from autonomous_discovery.config import ProjectConfig
-from autonomous_discovery.experience_trial import Ask, recorder
+from autonomous_discovery.experience_trial import Ask, compact, recorder
 
+TEST = range(17000, 17256)
+ARMS = ("original", "retry", "tested")
 INTENTS = ["".join(chars) for chars in product("IDN?", repeat=4)]
 KEY = """Describe how priority should respond when one variable increases
 while the others stay fixed. Use four characters in order u,w,g,a.
@@ -147,6 +152,110 @@ def revisions(root: Path, live: bool, cases: list[dict]) -> list[dict]:
     return results
 
 
+def panel(target: str, block: int) -> list[tuple[str, int]]:
+    others = [d for d in trial.DOMAINS if d != target]
+    return [(others[i % 2], 16000 + 24 * block + i) for i in range(24)]
+
+
+def grader(target: str, block: int) -> Callable[[str], float]:
+    return diagnosis.grader([trial.problem(d, seed, 16) for d, seed in panel(target, block)])
+
+
+def screen(
+    cases: list[dict],
+    answers: list[dict],
+    factory: Callable[[str, int], Callable[[str], float]] = grader,
+) -> list[dict]:
+    """Test every revised draft against its own archived winner on new source cases."""
+    make_grade = cache(factory)
+    rows = []
+    for case, rules in zip(cases, answers, strict=True):
+        target, block = case["target"], case["block"]
+        grade = make_grade(target, block)
+        checks = {k: inspect_rule(rules[k], case["intent"], hidden=True) for k in ARMS}
+        original = case["next"]
+        chosen = {"original": original}
+        decisions = {}
+        for arm in ("retry", "tested"):
+            decisions[arm] = diagnosis.select(original, rules[arm], grade)
+            chosen[arm] = decisions[arm]["next"]
+        rows.append(
+            dict(target=target, block=block, checks=checks, chosen=chosen, decisions=decisions)
+        )
+    return rows
+
+
+def fidelity(rows: list[dict]) -> dict:
+    result = {}
+    for arm in ARMS:
+        result[arm] = dict(
+            valid=sum(v["checks"][arm]["valid"] for v in rows),
+            match=sum(v["checks"][arm]["match"] for v in rows),
+            promoted=sum(v["chosen"][arm] != v["chosen"]["original"] for v in rows),
+        )
+    matched = {k: np.array([v["checks"][k]["match"] for v in rows]) for k in ("retry", "tested")}
+    blocks = np.array([v["block"] for v in rows])
+    for a, b in (("retry", "tested"), ("tested", "retry")):
+        result[f"only_{a}"] = int((matched[a] & ~matched[b]).sum())
+    # The four drafts per target share ancestors. Resample complete blocks.
+    block_means = [
+        np.array([[vals[blocks == b].mean()] for b in range(rep.BLOCKS)])
+        for vals in (matched["tested"], matched["retry"])
+    ]
+    result["tested_vs_retry"] = rep.paired(*block_means)
+    return result
+
+
+def evaluate(root: Path, rows: list[dict]) -> dict:
+    arms = (*ARMS, "balanced")
+    groups = {
+        (d, b): [v["chosen"] for v in rows if v["target"] == d and v["block"] == b]
+        for d in trial.DOMAINS
+        for b in range(rep.BLOCKS)
+    }
+    if len(rows) != 4 * len(groups) or any(len(v) != 4 for v in groups.values()):
+        raise ValueError("incomplete decision panels")
+    panels = {}
+    for d in trial.DOMAINS:
+        codes = {a: [[v[a] for v in groups[d, b]] for b in range(rep.BLOCKS)] for a in ARMS}
+        codes["balanced"] = [["-u"] for _ in range(rep.BLOCKS)]
+        rules = sorted({rule for blocks in codes.values() for items in blocks for rule in items})
+        data = []
+        for seed in TEST:
+            task = trial.problem(d, seed, 16)
+            outputs = {rule: trial.solve(task, rule, extended=True) for rule in rules}
+            if d == "compression":
+                raw, pairs = trial.corpus(seed, 16)
+                for row in outputs.values():
+                    payload = trial.pack(raw, pairs, row["order"])
+                    if len(payload) != row["cost"] or trial.unpack(payload) != raw:
+                        raise ValueError("compression audit failed")
+            data.append(dict(seed=seed, outcomes=outputs))
+        (root / f"test_{d}.json").write_text(compact(data) + "\n")
+        values = {r: np.array([trial.reduction(x["outcomes"][r]) for x in data]) for r in rules}
+        panels[d] = {
+            a: np.array([np.mean([values[r] for r in items], axis=0) for items in codes[a]])
+            for a in arms
+        }
+    panels["mean"] = {a: np.mean([p[a] for p in panels.values()], axis=0) for a in arms}
+    report = {"behavior": fidelity(rows)}
+    for d, p in panels.items():
+        report[d] = dict(
+            reduction={k: float(v.mean()) for k, v in p.items()},
+            paired={
+                f"{a}_vs_{b}": rep.paired(p[a], p[b])
+                for a, b in (
+                    ("tested", "retry"),
+                    ("tested", "original"),
+                    ("retry", "original"),
+                    ("tested", "balanced"),
+                )
+            },
+        )
+    (root / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
@@ -155,7 +264,12 @@ def main() -> None:
     root = ProjectConfig().data_processed_dir / "self_check"
     cases = declarations(root, args.live)
     if not args.declare_only:
-        revisions(root, args.live, cases)
+        answers = revisions(root, args.live, cases)
+        rows = screen(cases, answers)
+        (root / "frozen.json").write_text(json.dumps(rows, indent=2) + "\n")
+        report = evaluate(root, rows)
+        print("Behavior", report["behavior"])
+        print("Transfer", report["mean"])
 
 
 if __name__ == "__main__":
