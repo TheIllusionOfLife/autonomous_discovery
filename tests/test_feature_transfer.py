@@ -1,0 +1,55 @@
+"""Test the frozen expression directly as a policy, without a trained gate."""
+
+from statistics import mean
+
+import pytest
+
+from autonomous_discovery import feature_search as fs
+from autonomous_discovery import feature_transfer as ft
+from autonomous_discovery import measurement_cost as mc
+
+
+def test_larger_board_preserves_first_sixteen_patterns() -> None:
+    for d in mc.DOMAINS:
+        old = mc.panel(d, 141, sparse=True)
+        large = mc.panel(d, 141, sparse=True, size=32)
+        assert large.size == 32
+        assert tuple(p & old.root for p in large.probes) == old.probes
+    with pytest.raises(mc.InsufficientPatterns):
+        mc.panel("rectangles", 51, size=4097)
+
+
+def test_frozen_product_is_exactly_the_most_frequent_generated_expression() -> None:
+    board = mc.panel("switches", 713, sparse=True)
+    index = fs.names().index("product_branch(max_probe(product(outcome)))")
+    for state in (board.root, *board.splits(board.root)[0]):
+        for pair in board.splits(state):
+            a, b = (ft.capacity(board, child) for child in pair)
+            assert a * b == fs.describe(board, pair)[index]
+    assert ft.capacity(board, 1) == 0
+
+
+def test_policies_score_all_candidates_without_teacher_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    board = mc.panel("threshold", 921, sparse=True)
+    floor = board.optimal()
+    monkeypatch.setattr(board, "greedy", lambda _: pytest.fail("consulted teacher"))
+    monkeypatch.setattr(board, "optimal", lambda: pytest.fail("consulted oracle"))
+    for policy in ("direct", "tie_product", "tie_sum"):
+        depths = ft.play(board, policy)
+        assert len(depths) == 16
+        assert mean(depths) >= floor
+        assert sum(2**-d for d in depths) == 1
+
+
+def test_transfer_is_reproducible_and_reports_missing_pairs() -> None:
+    report = ft.run(blocks=2, per_domain=2)
+    assert report == ft.run(blocks=2, per_domain=2)
+    assert len(report["panels"]) + len(report["excluded"]) == 12
+    for p in report["panels"]:
+        assert p["seed"] >= 410_000_000
+        for size in ("16", "32"):
+            for policy, values in p[size]["depths"].items():
+                assert len(values) == int(size)
+                assert p[size]["costs"][policy] == mean(values)
