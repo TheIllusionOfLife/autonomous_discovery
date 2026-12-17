@@ -165,3 +165,22 @@ def test_paired_report_aggregates_by_panel_not_target() -> None:
         [{"greedy": a, "gemma": b}, {"greedy": b, "gemma": a}, {"greedy": a, "gemma": a}]
     )
     assert result["gemma"] == dict(hits=298, edits=112, candidates=96, wins=1, losses=1)
+
+
+def test_optimal_identifications_allow_adaptive_branches_and_collapse_aliases() -> None:
+    # First feature selects which of the other two questions to ask.
+    # No fixed pair can distinguish all four unique secrets.
+    values = np.array([[0, 0, 0], [0, 1, 0], [1, 0, 0], [1, 0, 1], [1, 0, 1]])
+    assert policy.capacity(values, 0, 0) == 1
+    assert policy.capacity(values, 0, 1) == 2
+    assert policy.capacity(values, 0, 2) == 4
+    assert policy.capacity(values, 2, 0) == 3
+    assert policy.capacity(values, 1, 1) == 4
+    assert policy.capacity(values, 3, 0) == 4
+
+
+def test_optimal_identifications_bound_greedy_for_both_domains() -> None:
+    for domain in policy.DOMAINS:
+        _, test = policy.panels(domain, 0)
+        count = sum(r["hit"] for r in evo.evaluate(*test, evo.COLLISION))
+        assert count <= policy.capacity(test[0], 3, 3) <= len(np.unique(test[0], axis=0))
