@@ -15,7 +15,7 @@ def test_larger_board_preserves_first_sixteen_patterns() -> None:
         large = mc.panel(d, 141, sparse=True, size=32)
         assert large.size == 32
         assert tuple(p & old.root for p in large.probes) == old.probes
-    with pytest.raises(mc.InsufficientPatterns):
+    with pytest.raises(mc.InsufficientPatternsError):
         mc.panel("rectangles", 51, size=4097)
 
 
