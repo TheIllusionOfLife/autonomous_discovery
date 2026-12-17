@@ -53,3 +53,29 @@ def test_transfer_is_reproducible_and_reports_missing_pairs() -> None:
             for policy, values in p[size]["depths"].items():
                 assert len(values) == int(size)
                 assert p[size]["costs"][policy] == mean(values)
+
+
+def test_frozen_gate_uses_generated_expression_even_when_rank_input_grows() -> None:
+    from autonomous_discovery import pairwise_measurements as pm
+
+    for size in (16, 32):
+        board = mc.panel("switches", 875, sparse=True, size=size)
+        weights = pm.rank(pm.history(mc.panel("threshold", 870, sparse=True, size=size)))
+        trial = fs.SearchTrial(board, weights)
+        gate = ft.frozen_gate()
+        conflicts = 0
+        for state in [board.root, *(c for pair in board.splits(board.root) for c in pair)]:
+            if state.bit_count() == 1:
+                continue
+            decision = trial.decision(state)
+            if decision.base == decision.rank:
+                continue
+            conflicts += 1
+
+            def score(pair: ft.Split) -> int:
+                return ft.capacity(board, pair[0]) * ft.capacity(board, pair[1])
+
+            gap = score(decision.rank) - score(decision.base)
+            assert decision.features[gate.column] == gap
+            assert gate.accept(decision.features) == (gap > -2)
+        assert conflicts > 0
