@@ -301,9 +301,7 @@ def request(prompt: str, seed: int, fields: tuple[str, ...]) -> dict:
     )
 
 
-def recorder(
-    folder: Path, *, live: bool, choices: dict[str, list[str]] | None = None
-) -> Ask:
+def recorder(folder: Path, *, live: bool, choices: dict[str, list[str]] | None = None) -> Ask:
     folder.mkdir(parents=True, exist_ok=True)
     if live:
         models = httpx.get(HOST + "/api/tags", trust_env=False).raise_for_status().json()["models"]
