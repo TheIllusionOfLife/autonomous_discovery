@@ -1,6 +1,6 @@
 """Search for scalar product-span criteria over small prime fields."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from itertools import combinations, product
 from math import isqrt
@@ -9,19 +9,28 @@ type Factors = tuple[tuple[int, ...], ...]
 type Case = tuple[Factors, bool]
 
 
-def span_equal(p: int, factors: Factors) -> bool:
-    """Compare the product span rank to the sum of the individual ranks."""
+def check_prime(p: int) -> None:
     if p < 2 or any(p % divisor == 0 for divisor in range(2, isqrt(p) + 1)):
         raise ValueError("Expected a prime modulus")
+
+
+def span_equal(p: int, factors: Factors) -> bool:
+    """Compare the product span rank to the sum of the individual ranks."""
+    check_prime(p)
     for s in factors:
         if not s or len(set(s)) != len(s) or not all(0 <= x < p for x in s):
             raise ValueError("Each factor must be a nonempty set of canonical residues")
 
     target = sum(any(s) for s in factors)
+    return modular_rank(p, product(*factors), target) == target
+
+
+def modular_rank(p: int, rows: Iterable[tuple[int, ...]], upper_bound: int) -> int:
+    """Rank over a checked prime field, stopping at a known dimension bound."""
     # Stream the product through modular row reduction. Independent rows
     # suffice because the product span is contained in the product of spans.
     basis: dict[int, list[int]] = {}
-    for vector in product(*factors):
+    for vector in rows:
         row = list(vector)
         for i in range(len(row)):
             a = row[i]
@@ -32,14 +41,15 @@ def span_equal(p: int, factors: Factors) -> bool:
                 basis[i] = [x * inv % p for x in row]
                 break
             row = [(x - a * y) % p for x, y in zip(row, basis[i], strict=True)]
-        if len(basis) == target:
-            return True
-    return False
+        if len(basis) == upper_bound:
+            break
+    return len(basis)
 
 
 def cases(p: int, dimension: int) -> Iterator[Case]:
     """Enumerate ordered products of nonempty subsets, including repeats."""
-    if p < 2 or dimension < 1:
+    check_prime(p)
+    if dimension < 1:
         raise ValueError("Expected a prime modulus and positive dimension")
     subsets = [s for k in range(1, p + 1) for s in combinations(range(p), k)]
     for factors in product(subsets, repeat=dimension):
