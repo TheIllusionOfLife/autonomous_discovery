@@ -66,3 +66,28 @@ def test_extended_confirmation_uses_unseen_seeds_and_wider_grammar(tmp_path, mon
     assert "pool_memory_vs_pool_fresh" in result["paired"]
     assert "single_memory_vs_single_fresh" in result["paired"]
     assert "valid_pool" not in result["reduction"]
+
+
+def test_reselect_excludes_fallback_and_uses_matching_source_grader(monkeypatch) -> None:
+    calls = []
+
+    def grader(domain, split, *, pooled, extended):
+        calls.append((domain, split, pooled, extended))
+        return lambda rule: {"-u": 100, "w": 9, "a": 7}[rule]
+
+    monkeypatch.setattr(ref.trial, "grader", grader)
+    runs = [
+        {
+            d: {"fresh": [dict(rule=rule, score=score)], "memory": [dict(rule="a", score=2)]}
+            for d in ref.trial.DOMAINS
+        }
+        for rule, score in [("oops", None), ("w", 1)]
+    ]
+    assert ref.trial.select_histories(runs, pooled=True, extended=True, valid_only=True) == {
+        d: {"fresh": "w", "memory": "a"} for d in ref.trial.DOMAINS
+    }
+    assert calls == [(d, "select", True, True) for d in ref.trial.DOMAINS]
+    import pytest
+
+    with pytest.raises(ValueError, match="no valid"):
+        ref.trial.select_histories(runs[:1], pooled=False, extended=True, valid_only=True)
