@@ -373,6 +373,59 @@ def paired_trial(folder: Path) -> None:
                 print(domain, split, key, {k: v["hits"] for k, v in scores.items()})
 
 
+def capacity(values: np.ndarray, fixed: int, budget: int) -> int:
+    """Maximum exact hits over all rows, with a fixed prefix and adaptive suffix.
+
+    Each leaf can identify exactly one secret. Merge equal rows, then maximize
+    the sum of attainable leaves over all outputs of the next probe. Previously
+    queried probes are constant on each child and never need to be tracked.
+    """
+    unique = np.unique(values, axis=0).tolist()
+    groups = {}
+    for i, row in enumerate(unique):
+        groups.setdefault(tuple(row[:fixed]), []).append(i)
+
+    @cache
+    def leaves(ids: tuple[int, ...], remaining: int) -> int:
+        if remaining == 0 or len(ids) == 1:
+            return 1
+        best = 1
+        for p in range(fixed, values.shape[1]):
+            parts = {}
+            for i in ids:
+                parts.setdefault(unique[i][p], []).append(i)
+            if len(parts) == 1:
+                continue
+            count = (
+                len(parts)
+                if remaining == 1
+                else sum(leaves(tuple(part), remaining - 1) for part in parts.values())
+            )
+            best = max(best, count)
+            if best == len(ids):
+                break
+        return best
+
+    return sum(leaves(tuple(group), budget) for group in groups.values())
+
+
+def ceilings(folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for domain in DOMAINS:
+        results = {}
+        for i in PAIRED:
+            _, test = panels(domain, i)
+            results[i] = dict(
+                optimum=capacity(test[0], 3, 3),
+                distinguishable=len(np.unique(test[0], axis=0)),
+                collision=sum(r["hit"] for r in evo.evaluate(*test, evo.COLLISION)),
+                previous=sum(r["hit"] for r in evo.evaluate(*test, evo.FROZEN["inherit"])),
+            )
+        (folder / f"{domain}.json").write_text(compact(results) + "\n")
+        for indices in (PAIRED[:32], PAIRED[32:]):
+            print(domain, indices[0], {k: sum(results[i][k] for i in indices) for k in results[0]})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -387,8 +440,12 @@ def main() -> None:
     mode.add_argument(
         "--paired", action="store_true", help="compare both budgets on common panels"
     )
+    mode.add_argument("--ceilings", action="store_true", help="exact finite identification limits")
     args = parser.parse_args()
     folder = ProjectConfig().data_processed_dir / "search_policy"
+    if args.ceilings:
+        ceilings(folder / "ceilings")
+        return
     if args.paired:
         paired_trial(folder / "paired")
         return
