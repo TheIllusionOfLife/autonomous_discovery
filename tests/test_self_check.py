@@ -143,7 +143,7 @@ def test_paired_results_keep_invalid_revisions_and_average_within_block(
 def test_calibration_balances_each_sign_and_keeps_order_explicit(tmp_path, monkeypatch) -> None:
     observed = []
 
-    def declare(folder, live, row, seed):
+    def declare(folder, live, row, seed, *, named):
         assert "intent" not in row and "rule" not in row
         observed.append((folder, seed))
         return "".join("I" if "increase" in line else "D" for line in row["advice"].splitlines())
@@ -153,7 +153,7 @@ def test_calibration_balances_each_sign_and_keeps_order_explicit(tmp_path, monke
     assert len(set(observed)) == len(observed) == 16
     assert result["exact"] == 16 and result["per_feature"] == [16] * 4
     assert len({v["expected"] for v in result["items"]}) == 16
-    monkeypatch.setattr(sc, "declare", lambda *args: "DDID")
+    monkeypatch.setattr(sc, "declare", lambda *args, **kwargs: "DDID")
     result = sc.calibrate(tmp_path, False)
     assert result["exact"] == 1 and result["per_feature"] == [8] * 4
 

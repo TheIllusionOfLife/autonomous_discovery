@@ -29,6 +29,18 @@ I = should increase, D = should decrease, N = should have no effect,
 ? = unspecified or mixed. Flat stretches are allowed for I and D."""
 
 
+FEATURES = ("attempts", "successes", "gain", "age")
+WORDS = {"I": "increase", "D": "decrease", "N": "unchanged", "?": "unspecified", "M": "mixed"}
+NAMED_KEY = """For each variable, state how the priority should change when that
+variable alone increases. attempts = u, successes = w, gain = g, age = a.
+Use increase, decrease, unchanged, or unspecified for mixed or unknown.
+Flat stretches are allowed for increase and decrease."""
+
+
+def describe(code: str) -> str:
+    return ", ".join(f"{key}={WORDS[val]}" for key, val in zip(FEATURES, code, strict=True))
+
+
 def read_panel(archive: Path, block: int, target: str) -> list[dict]:
     path = archive / f"block{block}" / target / "decisions.json"
     rows = json.loads(path.read_text())
@@ -39,30 +51,37 @@ def read_panel(archive: Path, block: int, target: str) -> list[dict]:
     return rows
 
 
-def declare(folder: Path, live: bool, row: dict, seed: int) -> str:
+def declare(folder: Path, live: bool, row: dict, seed: int, *, named: bool = False) -> str:
     prompt = (
         diagnosis.TASK
         + row["parent"]
         + "\nYour proposed change: "
         + row["advice"]
         + "\nFor your intended replacement policy: "
-        + KEY
+        + (NAMED_KEY if named else KEY)
     )
-    ask = recorder(folder, live=live, choices={"intent": INTENTS})
-    intent = ask(prompt, seed, ("intent",)).get("intent", "")
+    if named:
+        mapping = {WORDS[c]: c for c in "IDN?"}
+        ask = recorder(folder, live=live, choices={k: list(mapping) for k in FEATURES})
+        answers = ask(prompt, seed, FEATURES)
+        intent = "".join(mapping.get(answers.get(k), "") for k in FEATURES)
+    else:
+        ask = recorder(folder, live=live, choices={"intent": INTENTS})
+        intent = ask(prompt, seed, ("intent",)).get("intent", "")
     if intent not in INTENTS:
         raise ValueError("missing declaration")
     return intent
 
 
-def declarations(root: Path, live: bool) -> list[dict]:
+def declarations(root: Path, live: bool, *, named: bool = False) -> list[dict]:
+    archive = (root.parent.parent if named else root.parent) / "diagnosis"
     results = []
     for block in range(rep.BLOCKS):
         for d in trial.DOMAINS:
-            for row in read_panel(root.parent / "diagnosis", block, d):
+            for row in read_panel(archive, block, d):
                 index = len(results)
                 folder = root / f"case{index:02}" / "intent"
-                intent = declare(folder, live, row, 130000 + index)
+                intent = declare(folder, live, row, 130000 + index, named=named)
                 results.append(dict(block=block, target=d, intent=intent, **row))
         print("Declared", len(results), flush=True)
     (root / "intents.json").write_text(json.dumps(results, indent=2) + "\n")
@@ -110,7 +129,7 @@ def inspect_rule(rule: str, intent: str, *, hidden: bool) -> dict:
     )
 
 
-def revise(ask: Ask, row: dict, seed: int) -> dict[str, str]:
+def revise(ask: Ask, row: dict, seed: int, *, named: bool = False) -> dict[str, str]:
     intent = row["intent"]
     audit = inspect_rule(row["rule"], intent, hidden=False)
     context = (
@@ -119,16 +138,17 @@ def revise(ask: Ask, row: dict, seed: int) -> dict[str, str]:
         + "\nIdea: "
         + row["advice"]
         + "\n"
-        + KEY
+        + (NAMED_KEY if named else KEY)
         + "\nYour declared intent: "
-        + intent
+        + (describe(intent) if named else intent)
         + "\nDraft expression: "
         + repr(row["rule"])
         + "\n"
     )
+    message = describe(audit["actual"]) if named and audit["valid"] else audit["message"]
     answers = {}
     for arm in random.Random(seed).sample(["retry", "tested"], 2):
-        evidence = "Execution check: " + audit["message"] + "\n" if arm == "tested" else ""
+        evidence = "Execution check: " + message + "\n" if arm == "tested" else ""
         prompt = (
             context
             + evidence
@@ -140,11 +160,11 @@ def revise(ask: Ask, row: dict, seed: int) -> dict[str, str]:
     return answers
 
 
-def revisions(root: Path, live: bool, cases: list[dict]) -> list[dict]:
+def revisions(root: Path, live: bool, cases: list[dict], *, named: bool = False) -> list[dict]:
     results = []
     for i, row in enumerate(cases):
         ask = recorder(root / f"case{i:02}" / "repair", live=live)
-        answers = revise(ask, row, 150000 + i)
+        answers = revise(ask, row, 150000 + i, named=named)
         results.append(dict(original=row["rule"], **answers))
         if (i + 1) % 6 == 0:
             print("Revised", i + 1, flush=True)
@@ -256,7 +276,7 @@ def evaluate(root: Path, rows: list[dict]) -> dict:
     return report
 
 
-def calibrate(root: Path, live: bool) -> dict:
+def calibrate(root: Path, live: bool, *, named: bool = False) -> dict:
     """Separate positive control with explicit, fully specified directions."""
     items = []
     for i, signs in enumerate(product("ID", repeat=4)):
@@ -267,7 +287,7 @@ def calibrate(root: Path, live: bool) -> dict:
             )
         )
         row = dict(parent="g+w-a-u", advice=advice)
-        actual = declare(root / "calibration" / f"{i:02}", live, row, 160000 + i)
+        actual = declare(root / "calibration" / f"{i:02}", live, row, 160000 + i, named=named)
         items.append(dict(expected="".join(signs), actual=actual, advice=advice))
     report = dict(
         exact=sum(x["actual"] == x["expected"] for x in items),
@@ -281,18 +301,23 @@ def calibrate(root: Path, live: bool) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument(
+        "--named", action="store_true", help="use named fields for the separate follow-up"
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--declare-only", action="store_true")
     mode.add_argument("--calibrate", action="store_true")
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "self_check"
+    if args.named:
+        root = root / "named"
     if args.calibrate:
-        result = calibrate(root, args.live)
+        result = calibrate(root, args.live, named=args.named)
         print("Calibration", result["exact"], result["per_feature"])
         return
-    cases = declarations(root, args.live)
+    cases = declarations(root, args.live, named=args.named)
     if not args.declare_only:
-        answers = revisions(root, args.live, cases)
+        answers = revisions(root, args.live, cases, named=args.named)
         rows = screen(cases, answers)
         (root / "frozen.json").write_text(json.dumps(rows, indent=2) + "\n")
         report = evaluate(root, rows)
