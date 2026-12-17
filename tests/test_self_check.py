@@ -86,3 +86,55 @@ def test_matched_repair_prompts_only_treatment_gets_public_measurements() -> Non
     for prompt, _, _ in calls:
         assert "REWARD" in prompt and "DNNN" in prompt
         assert all(x not in prompt for x in ("SECRET", "54321", "FORBIDDEN"))
+
+
+def test_source_only_selection_requires_strict_gain_independent_of_intent() -> None:
+    assert not set(sc.TEST).intersection(sc.diagnosis.TEST)
+    used = set(sc.TEST)
+    for b in range(6):
+        panel = sc.panel("route", b)
+        assert len(panel) == 24 and {d for d, s in panel} == {"schedule", "compression"}
+        ids = {s for d, s in panel}
+        assert len(ids) == 24 and not used & ids
+        used.update(ids)
+    cases = [dict(block=0, target="route", intent="NI??", next="a")]
+    revisions = [dict(original="w", retry="bad", tested="g")]
+    results = sc.screen(cases, revisions, lambda d, b: {"a": 2, "w": 2, "g": 3}.__getitem__)
+    row = results[0]
+    assert row["chosen"] == dict(original="a", retry="a", tested="g")
+    assert row["checks"]["original"]["match"]
+    assert not row["checks"]["tested"]["match"]
+    assert not row["checks"]["retry"]["valid"]
+    tied = sc.screen(cases, revisions, lambda d, b: lambda expr: 2)
+    assert tied[0]["chosen"]["tested"] == "a"
+
+
+def test_paired_results_keep_invalid_revisions_and_average_within_block(
+    tmp_path, monkeypatch
+) -> None:
+    import json
+
+    monkeypatch.setattr(sc.rep, "BLOCKS", 2)
+    monkeypatch.setattr(sc, "TEST", range(17000, 17004))
+    cases = [
+        dict(block=b, target=d, intent="D???", next="u")
+        for b in range(2)
+        for d in sc.trial.DOMAINS
+        for _ in range(4)
+    ]
+    answers = [dict(original="u", retry="invalid", tested="-u") for c in cases]
+    results = sc.screen(cases, answers, lambda d, b: lambda p: int(p == "-u"))
+    report = sc.evaluate(tmp_path, results)
+    assert report["behavior"]["tested"] == dict(valid=24, match=24, promoted=24)
+    assert report["behavior"]["retry"] == dict(valid=0, match=0, promoted=0)
+    assert report["behavior"]["only_tested"] == 24
+    assert report["behavior"]["only_retry"] == 0
+    assert report["mean"]["paired"]["retry_vs_original"]["delta_pp"] == 0
+    assert report["mean"]["reduction"]["tested"] == report["mean"]["reduction"]["balanced"]
+    assert len(report["mean"]["paired"]["tested_vs_retry"]["blocks_pp"]) == 2
+    assert json.loads((tmp_path / "summary.json").read_text()) == report
+    with pytest.raises(ValueError, match="incomplete"):
+        sc.evaluate(tmp_path, results[:-1])
+    monkeypatch.setattr(sc.trial, "unpack", lambda payload: b"")
+    with pytest.raises(ValueError, match="compression"):
+        sc.evaluate(tmp_path, results)
