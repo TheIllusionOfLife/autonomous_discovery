@@ -76,3 +76,35 @@ def test_invalid_choices_abort_instead_of_substituting_or_retrying() -> None:
         rep.blind(lambda p, s, codes: "2222", 1)
     with pytest.raises(ValueError):
         rep.blind(lambda p, s, codes: "2123", 1)
+
+
+def test_uncertainty_resamples_seeds_and_proposal_blocks_as_pairs() -> None:
+    # Matrices are proposal blocks by target seeds, in fractional units.
+    a = rep.np.array([[0.1, 0.2], [0.5, 0.6]])
+    fixed = rep.paired(a + 0.02, a)
+    assert fixed["delta_pp"] == 2
+    assert fixed["interval_pp"] == [2, 2]
+    assert fixed["blocks_pp"] == [2, 2]
+    variable = rep.paired(a, rep.np.zeros_like(a))
+    assert variable["delta_pp"] == 35
+    assert variable["interval_pp"] == [10, 60]
+    assert variable["blocks_pp"] == [15, 55]
+    assert variable == rep.paired(a, rep.np.zeros_like(a))
+
+
+def test_evaluate_frozen_policies_on_all_unseen_tasks_and_roundtrip(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(rep, "TEST", range(8000, 8003))
+    monkeypatch.setattr(rep, "BLOCKS", 2)
+    chosen = dict(blind="2221", principle="2221", update="2232", history="2223", random="2231")
+    frozen = {d: [chosen, chosen] for d in rep.trial.DOMAINS}
+    result = rep.evaluate(tmp_path, frozen)
+    for domain in (*rep.trial.DOMAINS, "mean"):
+        assert result[domain]["paired"]["principle_vs_blind"]["delta_pp"] == 0
+        assert result[domain]["reduction"]["blind"] == result[domain]["reduction"]["balanced"]
+        assert len(result[domain]["paired"]["update_vs_history"]["blocks_pp"]) == 2
+    data = json.loads((tmp_path / "test_compression.json").read_text())
+    assert [v["seed"] for v in data] == list(rep.TEST)
+    assert all(sum(r["uses"]) == 64 for v in data for r in v["outcomes"].values())
+    monkeypatch.setattr(rep.trial, "unpack", lambda buf: b"")
+    with pytest.raises(ValueError, match="compression"):
+        rep.evaluate(tmp_path, frozen)
