@@ -13,6 +13,8 @@ from itertools import product
 from pathlib import Path
 from statistics import mean
 
+import numpy as np
+
 from autonomous_discovery import cross_domain as trial
 from autonomous_discovery.config import ProjectConfig
 from autonomous_discovery.experience_trial import compact, recorder
@@ -163,12 +165,81 @@ def fit(root: Path, live: bool) -> dict:
     return frozen
 
 
+def paired(left: np.ndarray, right: np.ndarray) -> dict:
+    """Crossed bootstrap of proposal blocks and cases, preserving paired arms."""
+    diff = 100 * (left - right)
+    blocks, cases = diff.shape
+    rng = np.random.default_rng(96000)
+    rows = rng.integers(blocks, size=(4000, blocks, 1))
+    cols = rng.integers(cases, size=(4000, 1, cases))
+    samples = diff[rows, cols].mean(axis=(1, 2))
+    return dict(
+        delta_pp=round(float(diff.mean()), 5),
+        interval_pp=np.quantile(samples, [0.025, 0.975]).round(5).tolist(),
+        blocks_pp=diff.mean(axis=1).round(5).tolist(),
+    )
+
+
+def summarize(scores: dict[str, np.ndarray]) -> dict:
+    contrasts = [
+        ("principle", "blind"),
+        ("history", "blind"),
+        ("update", "blind"),
+        ("update", "history"),
+        ("principle", "history"),
+    ]
+    for arm in ("blind", "history", "principle", "update"):
+        contrasts.extend([(arm, "random"), (arm, "balanced")])
+    return dict(
+        reduction={k: float(v.mean()) for k, v in scores.items()},
+        paired={f"{a}_vs_{b}": paired(scores[a], scores[b]) for a, b in contrasts},
+    )
+
+
+def evaluate(root: Path, frozen: dict) -> dict:
+    panels = {}
+    for target in trial.DOMAINS:
+        blocks = frozen[target]
+        if len(blocks) != BLOCKS:
+            raise ValueError("incomplete proposal blocks")
+        # Code 2221 always prioritizes the least-tried move.
+        arms = {arm: [b[arm] for b in blocks] for arm in blocks[0]}
+        arms["balanced"] = ["2221"] * BLOCKS
+        codes = sorted({code for items in arms.values() for code in items})
+        data = []
+        for seed in TEST:
+            task = trial.problem(target, seed, 16)
+            outcomes = {c: trial.solve(task, rule(c)) for c in codes}
+            if target == "compression":
+                raw, pairs = trial.corpus(seed, 16)
+                for row in outcomes.values():
+                    payload = trial.pack(raw, pairs, row["order"])
+                    if len(payload) != row["cost"] or trial.unpack(payload) != raw:
+                        raise ValueError("invalid compression")
+            data.append(dict(seed=seed, outcomes=outcomes))
+        (root / f"test_{target}.json").write_text(compact(data) + "\n")
+        panels[target] = {
+            arm: np.array([[trial.reduction(v["outcomes"][c]) for v in data] for c in items])
+            for arm, items in arms.items()
+        }
+    # Average the same block and seed across the three fixed targets before resampling.
+    panels["mean"] = {
+        arm: np.mean([panel[arm] for panel in panels.values()], axis=0)
+        for arm in panels[trial.DOMAINS[0]]
+    }
+    report = {name: summarize(scores) for name, scores in panels.items()}
+    (root / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "representation"
-    fit(root, args.live)
+    frozen = fit(root, args.live)
+    for target, result in evaluate(root, frozen).items():
+        print(target, result["paired"]["principle_vs_blind"], flush=True)
 
 
 if __name__ == "__main__":
