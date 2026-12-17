@@ -170,12 +170,18 @@ class Trial:
         return solve(self.board.root) / self.board.size
 
 
-def train(base: int, sizes: tuple[int, ...]) -> tuple[np.ndarray, dict[str, Gate], dict]:
+def train(
+    base: int, sizes: tuple[int, ...], scale: bool
+) -> tuple[np.ndarray, dict[str, Gate], dict]:
     rank_seeds = list(range(base, base + max(sizes)))
-    gate_seeds = [s + 1000 for s in rank_seeds]
+    gate_seeds = list(range(base + 1000, base + 1000 + (512 if scale else len(rank_seeds))))
     states = [e for s in rank_seeds for e in pm.history(mc.panel("threshold", s, sparse=True))]
     weights = pm.rank(states)
     gates = dict(two_step=NEVER, rank=ALWAYS, equal_gap=EQUAL_GAP)
+    if scale:
+        sizes = (*sizes, 512)
+        gates["balance_gate"] = Gate(FEATURES.index("square_gap"), 0, True)
+        gates["ideal_gate"] = Gate(FEATURES.index("ideal_gap"), 0, True)
     rows = []
     for j, seed in enumerate(gate_seeds, 1):
         rows.extend(Trial(mc.panel("threshold", seed, sparse=True), weights).examples())
@@ -196,8 +202,15 @@ def train(base: int, sizes: tuple[int, ...]) -> tuple[np.ndarray, dict[str, Gate
 
 
 def run(
-    cohort: int, blocks: int = 32, per_domain: int = 16, sizes: tuple[int, ...] = (1, 8, 64)
+    cohort: int,
+    blocks: int = 32,
+    per_domain: int = 16,
+    sizes: tuple[int, ...] = (1, 8, 64),
+    *,
+    scale: bool = False,
 ) -> dict:
+    if scale and (cohort < 2 or sizes != (1, 8, 64)):
+        raise ValueError("scale follow-up requires fresh blocks and fixed rank training")
     if not (
         cohort >= 0
         and 1 <= blocks <= 100
@@ -209,7 +222,7 @@ def run(
     training, panels = [], []
     for block in range(blocks):
         base = 210_000_000 + cohort * 1_000_000 + block * 10_000
-        weights, gates, log = train(base, sizes)
+        weights, gates, log = train(base, sizes, scale)
         training.append(log)
         for i, domain in enumerate(mc.DOMAINS):
             for j in range(per_domain):
@@ -237,9 +250,12 @@ def run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--replicate", action="store_true")
-    cohort = int(parser.parse_args().replicate)
-    result = run(cohort)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--replicate", action="store_true")
+    group.add_argument("--scale", action="store_true")
+    args = parser.parse_args()
+    cohort = 2 if args.scale else int(args.replicate)
+    result = run(cohort, scale=args.scale)
     root = ProjectConfig().data_processed_dir / "experience_gate"
     root.mkdir(parents=True, exist_ok=True)
     (root / f"cohort_{cohort}.json").write_text(json.dumps(result) + "\n")
