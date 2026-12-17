@@ -166,7 +166,9 @@ def compile_rule(code: str, *, extended: bool = False) -> Callable[..., int]:
     return fn
 
 
-def solve(task: Problem, rule: str, *, extended: bool = False) -> dict:
+def solve(
+    task: Problem, rule: str, *, extended: bool = False, trace: list[str] | None = None
+) -> dict:
     """Every step draws all random choices regardless of policy or acceptance."""
     rng = random.Random(task.seed + 20000)
     order = task.start
@@ -195,6 +197,8 @@ def solve(task: Problem, rule: str, *, extended: bool = False) -> dict:
             )
         candidate = move(order, MOVES[k], i, j, cuts)
         value = task.cost(candidate)
+        if trace is not None:
+            trace.append(("ABCD" if value < cost else "abcd")[k])
         used[k] += 1
         last[k] = t
         stale += 1
