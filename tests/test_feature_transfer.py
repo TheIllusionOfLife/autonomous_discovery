@@ -79,3 +79,16 @@ def test_frozen_gate_uses_generated_expression_even_when_rank_input_grows() -> N
             assert decision.features[gate.column] == gap
             assert gate.accept(decision.features) == (gap > -2)
         assert conflicts > 0
+
+
+def test_gate_reuses_paired_evaluation_but_trains_only_on_separate_seeds() -> None:
+    original = ft.run(blocks=1, per_domain=1)
+    with_gate = ft.run(blocks=1, per_domain=1, with_gate=True)
+    for p, q in zip(original["panels"], with_gate["panels"], strict=True):
+        assert p["seed"] == q["seed"]
+        for size in ("16", "32"):
+            assert p[size]["costs"].items() <= q[size]["costs"].items()
+            assert len(q[size]["depths"]["frozen"]) == int(size)
+            assert q[size]["costs"]["frozen"] == mean(q[size]["depths"]["frozen"])
+    seeds = with_gate["training"][0]["seeds"]
+    assert len(set(seeds)) == 64 and min(seeds) >= 510_000_000
