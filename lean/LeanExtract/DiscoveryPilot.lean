@@ -256,6 +256,99 @@ variable (K : Type*) [Field K] {W : Type*} [AddCommGroup W] [Module K W]
 noncomputable def differences (s : Set W) : Submodule K W :=
   Submodule.span K (Set.image2 (· - ·) s s)
 
+noncomputable def pairSpan (a b : K) (s : Set W) : Submodule K W :=
+  Submodule.span K (Set.image2 (fun x y => a • x + b • y) s s)
+
+/-- Classification of all generated pair features, including bad characteristics. -/
+theorem pairSpanClass (a b : K) (s : Set W) :
+    pairSpan K a b s =
+      if a + b = 0 then (if a = 0 then ⊥ else differences K s)
+      else Submodule.span K s := by
+  unfold pairSpan
+  by_cases h : a + b = 0
+  · rw [if_pos h]
+    have hb : b = -a := eq_neg_of_add_eq_zero_left (by rwa [add_comm])
+    subst b
+    by_cases ha : a = 0
+    · rw [if_pos ha]
+      apply bot_unique
+      apply Submodule.span_le.mpr
+      rintro _ ⟨x, _, y, _, rfl⟩
+      simp [ha]
+    rw [if_neg ha]
+    apply le_antisymm
+    · apply Submodule.span_le.mpr
+      rintro _ ⟨x, hx, y, hy, rfl⟩
+      change a • x + (-a) • y ∈ differences K s
+      rw [neg_smul, ← sub_eq_add_neg, ← smul_sub]
+      exact Submodule.smul_mem _ _ (Submodule.subset_span ⟨_, hx, _, hy, rfl⟩)
+    · apply Submodule.span_le.mpr
+      rintro _ ⟨x, hx, y, hy, rfl⟩
+      have hx' : a • x + (-a) • y ∈ pairSpan K a (-a) s :=
+        Submodule.subset_span ⟨_, hx, _, hy, rfl⟩
+      rw [neg_smul, ← sub_eq_add_neg, ← smul_sub] at hx'
+      simpa only [inv_smul_smul₀ ha] using (pairSpan K a (-a) s).smul_mem a⁻¹ hx'
+  rw [if_neg h]
+  apply le_antisymm
+  · apply Submodule.span_le.mpr
+    rintro _ ⟨x, hx, y, hy, rfl⟩
+    exact Submodule.add_mem _ (Submodule.smul_mem _ _ (Submodule.subset_span hx))
+      (Submodule.smul_mem _ _ (Submodule.subset_span hy))
+  · apply Submodule.span_le.mpr
+    intro x hx
+    have hx' : a • x + b • x ∈ pairSpan K a b s := Submodule.subset_span ⟨_, hx, _, hx, rfl⟩
+    rw [← add_smul] at hx'
+    simpa only [inv_smul_smul₀ h] using (pairSpan K a b s).smul_mem (a + b)⁻¹ hx'
+
+/-- Two scalar sets suffice to test whether a feature always gives the difference span. -/
+theorem pairSpanUniversal (a b : K) :
+    (∀ s : Set K, pairSpan K a b s = differences K s) ↔ a + b = 0 ∧ a ≠ 0 := by
+  constructor
+  · intro h
+    have sum : a + b = 0 := by
+      by_contra ne
+      have eq := h {1}
+      rw [pairSpanClass, if_neg ne] at eq
+      have hz : differences K ({1} : Set K) = ⊥ := by
+        apply bot_unique
+        apply Submodule.span_le.mpr
+        rintro _ ⟨x, hx, y, hy, rfl⟩
+        simp only [Set.mem_singleton_iff] at hx hy
+        apply (Submodule.mem_bot K).mpr
+        exact sub_eq_zero.mpr (hx.trans hy.symm)
+      have mem : (1 : K) ∈ Submodule.span K ({1} : Set K) :=
+        Submodule.mem_span_singleton_self _
+      rw [eq, hz] at mem
+      exact one_ne_zero ((Submodule.mem_bot K).mp mem)
+    refine ⟨sum, ?_⟩
+    intro ha
+    have eq := h Set.univ
+    rw [pairSpanClass, if_pos sum, if_pos ha] at eq
+    have mem : (1 : K) - 0 ∈ differences K (Set.univ : Set K) :=
+      Submodule.subset_span ⟨_, trivial, _, trivial, rfl⟩
+    rw [← eq] at mem
+    exact one_ne_zero ((sub_zero (1 : K)).symm.trans ((Submodule.mem_bot K).mp mem))
+  · rintro ⟨sum, ha⟩ s
+    rw [pairSpanClass, if_pos sum, if_neg ha]
+
+/-- No integer coefficients beyond the two signed differences work over all fields. -/
+theorem universalIntegerPair (u v : ℤ) :
+    (∀ (F : Type) [Field F] (s : Set F), pairSpan F (u : F) (v : F) s = differences F s) ↔
+      (u = 1 ∧ v = -1) ∨ (u = -1 ∧ v = 1) := by
+  constructor
+  · intro h
+    have sum : u + v = 0 := by
+      exact_mod_cast ((pairSpanUniversal ℚ _ _).mp (h ℚ)).1
+    have unit : u.natAbs = 1 := by
+      by_contra ne
+      obtain ⟨p, hp, dvd⟩ := Nat.exists_prime_and_dvd ne
+      letI : Fact p.Prime := ⟨hp⟩
+      apply ((pairSpanUniversal (ZMod p) _ _).mp (h (ZMod p))).2
+      exact (ZMod.intCast_zmod_eq_zero_iff_dvd u p).mpr (Int.natCast_dvd.mpr dvd)
+    omega
+  · rintro (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) F inst <;>
+      apply (pairSpanUniversal F _ _).mpr <;> norm_num
+
 /-- A nonempty set adds at most one direction to the span of its differences. -/
 private theorem rankAtPoint [FiniteDimensional K W] (s : Set W) (v : W) (hv : v ∈ s) :
     finrank K (Submodule.span K s) =
@@ -313,6 +406,35 @@ private theorem productDimension (p : ∀ i, Submodule K (V i)) :
       map_add' := fun _ _ => rfl
       map_smul' := fun _ _ => rfl }
   rw [e.finrank_eq, Module.finrank_pi_fintype]
+
+/-- Appending a common homogeneous coordinate contributes one independent direction. -/
+theorem liftedProduct (s : ∀ i, Set (V i)) (hs : ∀ i, (s i).Nonempty) :
+    finrank K (Submodule.span K ((fun x => ((1 : K), x)) '' Set.pi Set.univ s)) =
+      (∑ i, finrank K (differences K (s i))) + 1 := by
+  choose v hv using hs
+  let S := Set.pi Set.univ s
+  let T := (fun x => ((1 : K), x)) '' S
+  let f := LinearMap.inr K K (∀ i, V i)
+  have eq : differences K T = (differences K S).map f := by
+    unfold differences
+    rw [Submodule.map_span]
+    congr 1
+    ext z
+    constructor
+    · rintro ⟨_, ⟨x, hx, rfl⟩, _, ⟨y, hy, rfl⟩, rfl⟩
+      exact ⟨x - y, ⟨_, hx, _, hy, rfl⟩, by simp [f, Prod.mk_sub_mk]⟩
+    · rintro ⟨_, ⟨x, hx, y, hy, rfl⟩, rfl⟩
+      exact ⟨_, ⟨x, hx, rfl⟩, _, ⟨y, hy, rfl⟩, by simp [f, Prod.mk_sub_mk]⟩
+  have outside : ((1 : K), v) ∉ differences K T := by
+    rw [eq]
+    rintro ⟨x, _, hx⟩
+    simpa [f] using congrArg Prod.fst hx
+  have dim := (Submodule.equivMapOfInjective f LinearMap.inr_injective
+    (differences K S)).finrank_eq
+  change finrank K (Submodule.span K T) = _
+  rw [rankAtPoint K T (1, v) ⟨v, fun i _ => hv i, rfl⟩, if_neg outside, eq, ← dim]
+  unfold S
+  rw [productDifferences K s (fun i => ⟨_, hv i⟩), productDimension]
 
 /-- Exact dimension lost when generators must share their coefficients. -/
 theorem productRankLoss (s : ∀ i, Set (V i)) (hs : ∀ i, (s i).Nonempty) :
