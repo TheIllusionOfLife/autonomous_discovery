@@ -165,8 +165,15 @@ def summarize(panels: list[dict], blocks: int) -> dict:
 
 
 def run(
-    cohort: int, blocks: int = 32, per_domain: int = 16, sizes: tuple[int, ...] = (1, 8, 64)
+    cohort: int,
+    blocks: int = 32,
+    per_domain: int = 16,
+    sizes: tuple[int, ...] = (1, 8, 64),
+    *,
+    controls: bool = False,
 ) -> dict:
+    if controls and cohort < 2:
+        raise ValueError("tie-break controls require a fresh cohort")
     if not (
         0 <= cohort
         and 1 <= blocks <= 100
@@ -191,6 +198,15 @@ def run(
         rng = random.Random(base + 1000)
         shuffled = [(x, np.array(rng.sample(y.tolist(), len(y)))) for x, y in states]
         models["shuffled"] = rank(shuffled)
+        if controls:
+            for k in sizes:
+                models[f"tie_{k}"] = models[f"rank_{k}"]
+            models["tie_shuffled"] = models["shuffled"]
+            models["tie_regress"] = models[f"regress_{max(sizes)}"]
+            # Distill the observed tendency to favor larger available splits.
+            fixed = np.zeros_like(models["shuffled"])
+            fixed[4:] = -np.arange(1, len(fixed) - 3)
+            models["tie_fixed"] = fixed
         previous = mc.fit(old)
         training.append(
             dict(
@@ -212,9 +228,12 @@ def run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--replicate", action="store_true")
-    cohort = int(parser.parse_args().replicate)
-    report = run(cohort)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--replicate", action="store_true")
+    group.add_argument("--controls", action="store_true")
+    args = parser.parse_args()
+    cohort = 2 if args.controls else int(args.replicate)
+    report = run(cohort, controls=args.controls)
     root = ProjectConfig().data_processed_dir / "pairwise_measurements"
     root.mkdir(parents=True, exist_ok=True)
     (root / f"cohort_{cohort}.json").write_text(json.dumps(report) + "\n")
