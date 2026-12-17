@@ -156,3 +156,33 @@ def test_calibration_balances_each_sign_and_keeps_order_explicit(tmp_path, monke
     monkeypatch.setattr(sc, "declare", lambda *args: "DDID")
     result = sc.calibrate(tmp_path, False)
     assert result["exact"] == 1 and result["per_feature"] == [8] * 4
+
+
+def test_named_answers_are_mapped_by_feature_not_output_order(monkeypatch, tmp_path) -> None:
+    def recorder(folder, live, choices):
+        assert list(choices) == ["attempts", "successes", "gain", "age"]
+
+        def ask(prompt, seed, fields):
+            assert "four characters" not in prompt
+            return {
+                "gain": "unchanged",
+                "age": "unspecified",
+                "attempts": "increase",
+                "successes": "decrease",
+            }
+
+        return ask
+
+    monkeypatch.setattr(sc, "recorder", recorder)
+    row = dict(parent="w", advice="favor attempts")
+    assert sc.declare(tmp_path, False, row, 1, named=True) == "IDN?"
+    row.update(rule="g", intent="IDN?")
+
+    def ask(prompt, seed, fields):
+        assert "four characters" not in prompt and "IDN?" not in prompt
+        assert "attempts=increase" in prompt and "gain=unchanged" in prompt
+        if "Execution check" in prompt:
+            assert "gain=increase" in prompt and "age=unchanged" in prompt
+        return {"rule": "w"}
+
+    sc.revise(ask, row, 1, named=True)
