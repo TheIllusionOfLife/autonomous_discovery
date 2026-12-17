@@ -88,3 +88,35 @@ def test_selection_and_six_directed_comparisons() -> None:
     assert stats["solved"] == 1 and stats["at_optimum_initially"] == 1
     assert stats["gap_closed"] == 0.5
     assert stats["reduction"] == 0.125
+
+
+def test_pooled_source_sets_exclude_target_and_keep_training_cost() -> None:
+    for split in ("train", "select"):
+        for target in trial.DOMAINS:
+            cases = trial.pool(target, split)
+            assert len(set(cases)) == 24
+            assert all(domain != target and seed in trial.seeds(split) for domain, seed in cases)
+            assert sorted(
+                sum(domain == other for domain, _ in cases) for other in trial.DOMAINS
+            ) == [0, 12, 12]
+    assert len(set(trial.seeds("confirm"))) == 256
+    assert not set(trial.seeds("confirm")).intersection(trial.seeds("large"))
+
+
+def test_pooled_calls_share_blind_responses_but_use_own_histories() -> None:
+    requests = []
+
+    def ask(prompt, seed, fields):
+        requests.append((prompt, seed))
+        return {"rule": "a"}
+
+    blind = ["w", "g", "s", "r"]
+    result = trial.proposals(ask, {d: lambda rule: 1234 for d in trial.DOMAINS}, 1, blind=blind)
+    assert len(requests) == 9
+    for d in trial.DOMAINS:
+        assert [v["rule"] for v in result[d]["fresh"]] == blind
+        assert [v["rule"] for v in result[d]["memory"]] == ["w", "a", "a", "a"]
+
+
+def test_unselected_controls_count_invalid_draws_and_use_all_four_starts() -> None:
+    assert trial.initial_rules(["a", "bad", "w", "r"]) == ["a", "-u", "w", "r"]
