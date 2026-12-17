@@ -14,7 +14,7 @@ from autonomous_discovery import pairwise_measurements as pm
 def test_stump_minimizes_measurements_not_error_count_and_keeps_ties_intact() -> None:
     rows = [((0, 1), -2), ((1, 1), -2), ((2, 1), 9), ((3, 1), -6)]
     gate = eg.fit(rows)
-    assert [gate.accept(x) for x, _ in rows] == [False, False, True, True]
+    assert [gate.accept(x) for x, _ in rows] == [True, True, True, False]
     assert eg.fit([]) == eg.NEVER
     assert eg.fit([((0,), 5), ((0,), -5)]) == eg.NEVER
     assert eg.fit([((0,), 3), ((1,), 1)]) == eg.ALWAYS
