@@ -79,4 +79,80 @@ theorem piSpanCounterexample :
   have bad := diagonal _ h
   simp at bad
 
+section Scalar
+variable {K ι : Type*} [Field K] [Finite ι]
+
+/-- Over a field the sole obstruction is two coordinates fixed at nonzero values. -/
+theorem scalarPiSpanIff (s : ι → Set K) (hs : ∀ i, (s i).Nonempty) :
+    Submodule.pi Set.univ (fun i => Submodule.span K (s i)) =
+        Submodule.span K (Set.pi Set.univ s) ↔
+    ∀ i j, ∀ a b : K, s i = {a} → a ≠ 0 → s j = {b} → b ≠ 0 → i = j := by
+  classical
+  let P := Submodule.span K (Set.pi Set.univ s)
+  rw [piSpanIff]
+  constructor
+  · intro h i j a b hi ha hj hb
+    by_contra hij
+    have relation (v : ι → K) (hv : v ∈ P) : v i * b = v j * a := by
+      induction hv using Submodule.span_induction with
+      | mem v hv =>
+        have hi' := hv i trivial
+        have hj' := hv j trivial
+        rw [hi, Set.mem_singleton_iff] at hi'
+        rw [hj, Set.mem_singleton_iff] at hj'
+        rw [hi', hj', mul_comm]
+      | zero => simp
+      | add _ _ _ _ hx hy => simp only [Pi.add_apply, add_mul, hx, hy]
+      | smul c _ _ hx => simp only [Pi.smul_apply, smul_eq_mul, mul_assoc, hx]
+    have bad := relation _ (h i a (by simp [hi]))
+    simp [Pi.single_eq_of_ne (Ne.symm hij), ha, hb] at bad
+  · intro unique
+    choose v hv using hs
+    have base : v ∈ P := Submodule.subset_span (fun i _ => hv i)
+    -- Changing just one coordinate gives an axis vector by subtraction.
+    have obstruction (i : ι) (x : K) (hx : x ∈ s i) (bad : Pi.single i x ∉ P) :
+        s i = {x} ∧ x ≠ 0 := by
+      constructor
+      · refine Set.eq_singleton_iff_unique_mem.mpr ⟨hx, ?_⟩
+        intro y hy
+        by_contra hne
+        have upd (z : K) (hz : z ∈ s i) : Function.update v i z ∈ P := by
+          apply Submodule.subset_span
+          intro j _
+          by_cases h : j = i
+          · subst j; simpa using hz
+          · simpa [Function.update_of_ne h] using hv j
+        have diff := P.sub_mem (upd y hy) (upd x hx)
+        apply bad
+        have eq : Pi.single i x =
+            (x / (y - x)) • (Function.update v i y - Function.update v i x) := by
+          ext j
+          by_cases h : j = i
+          · subst j; simp [div_mul_cancel₀ _ (sub_ne_zero.mpr hne)]
+          · simp [Pi.single_eq_of_ne h, Function.update_of_ne h]
+        rw [eq]
+        exact P.smul_mem _ diff
+      · rintro rfl
+        exact bad (by simp)
+    intro i x hx
+    by_contra bad
+    obtain ⟨hi, hn⟩ := obstruction i x hx bad
+    have hvi : v i = x := by simpa [hi] using hv i
+    letI := Fintype.ofFinite ι
+    have rest : (∑ j ∈ Finset.univ.erase i, Pi.single j (v j)) ∈ P := by
+      apply P.sum_mem
+      intro j hj
+      by_contra missing
+      obtain ⟨hj', hn'⟩ := obstruction j (v j) (hv j) missing
+      exact (Finset.mem_erase.mp hj).1 (unique j i _ _ hj' hn' hi hn)
+    have total : (∑ j ∈ Finset.univ.erase i, Pi.single j (v j)) + Pi.single i (v i) = v :=
+      (Finset.sum_erase_add _ (fun j => Pi.single j (v j)) (Finset.mem_univ i)).trans
+        (Finset.univ_sum_single v)
+    rw [hvi, add_comm] at total
+    apply bad
+    rw [eq_sub_iff_add_eq.mpr total]
+    exact P.sub_mem base rest
+
+end Scalar
+
 end DiscoveryPilot
