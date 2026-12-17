@@ -99,3 +99,24 @@ def test_three_tests_exhaustive_bound_and_balanced_exact_values() -> None:
         assert board.optimal() == (2.25 if probes == (1, 2, 4) else 2)
         assert board.optimal() <= board.random_cost()
         assert board.depths("learned", {}) == board.depths("two_step")
+
+
+def test_history_tiebreak_does_not_override_a_strict_two_step_preference() -> None:
+    board = mc.Board(8, (15, 51, 85, 1))
+    model = {board.feature(15): 100, board.feature(240): 100}
+    assert mean(board.depths("learned", model)) > 3
+    assert mean(board.depths("tie", model)) == 3
+    assert mean(board.depths("covered", model)) == 3
+    with pytest.raises(ValueError):
+        board.depths("tie")
+
+
+def test_guarded_comparison_is_on_a_third_cohort() -> None:
+    follow = mc.run(blocks=1, per_domain=1, sizes=(1,), sparse=True, guarded=True)
+    assert follow["training"][0]["seeds"][0] >= 93000000
+    for p in follow["panels"]:
+        assert p["seed"] >= 95000000
+        for arm in ("tie", "covered", "shuffled_tie"):
+            assert p["costs"][arm] >= p["costs"]["optimal"]
+    with pytest.raises(ValueError):
+        mc.run(blocks=1, per_domain=1, sizes=(1,), guarded=True)
