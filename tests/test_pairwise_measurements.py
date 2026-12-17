@@ -81,3 +81,29 @@ def test_frozen_paired_cohorts_and_summary() -> None:
             assert row["wins"] + row["ties"] + row["losses"] == 6
             assert len(row["block_deltas"]) == 2
             assert row["first_rate"] == mean(p["regret"][arm] == 0 for p in report["panels"])
+
+
+def test_new_holdout_compares_histories_with_fixed_split_rule_and_shuffled_labels() -> None:
+    r = pm.run(2, blocks=1, per_domain=1, sizes=(1, 3), controls=True)
+    trained = r["training"][0]["weights"]
+    assert trained["tie_1"] == trained["rank_1"]
+    assert trained["tie_3"] == trained["rank_3"]
+    assert trained["tie_shuffled"] == trained["shuffled"]
+    assert trained["tie_regress"] == trained["regress_3"]
+    for row in r["panels"]:
+        board = mc.panel(row["domain"], row["seed"], sparse=True)
+
+        def key(pair: pm.Split) -> tuple[float, int]:
+            # Resolve ties by summing smaller-side counts of distinct next splits.
+            return sum(board.estimate(c, {}) for c in pair), -sum(
+                min(a.bit_count(), b.bit_count())
+                for child in pair
+                for a, b in set(board.splits(child))
+            )
+
+        choices = board.splits(board.root)
+        assert row["first"]["tie_fixed"] == min(choices, key=key)
+        for arm in ("tie_1", "tie_3", "tie_shuffled", "tie_fixed", "tie_regress"):
+            assert key(row["first"][arm])[0] == min(map(key, choices))[0]
+    with pytest.raises(ValueError):
+        pm.run(0, blocks=1, per_domain=1, controls=True)
