@@ -81,7 +81,7 @@ GOAL = (
 )
 
 
-def expression(source: str) -> Callable[..., int]:
+def expression(source: str, *, max_literal: int = 100) -> Callable[..., int]:
     """Interpret a small arithmetic subset without executing generated Python."""
     if len(source) > 160:
         raise ValueError
@@ -95,7 +95,7 @@ def expression(source: str) -> Callable[..., int]:
     def run(**env: int) -> int:
         def visit(node: ast.AST) -> int:
             match node:
-                case ast.Constant(value=n) if type(n) is int and n <= 100:
+                case ast.Constant(value=n) if type(n) is int and n <= max_literal:
                     return n
                 case ast.Name(id=k) if k in env:
                     return env[k]

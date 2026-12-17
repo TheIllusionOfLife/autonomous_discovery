@@ -35,6 +35,7 @@ def seeds(split: str) -> range:
         "test": (3000, 64),
         "large": (4000, 64),
         "confirm": (5000, 256),
+        "extended": (6000, 256),
     }[split]
     return range(start, start + size)
 
@@ -137,8 +138,8 @@ def move(order: Order, op: str, i: int, j: int, cuts: tuple[int, int, int]) -> O
 
 
 @cache
-def compile_rule(code: str) -> Callable[..., int]:
-    fn = expression(code)
+def compile_rule(code: str, *, extended: bool = False) -> Callable[..., int]:
+    fn = expression(code, max_literal=1000 if extended else 100)
     if "#" in code or "^" in code or "%" in code:
         raise ValueError
     for node in ast.walk(ast.parse(code.strip(), mode="eval")):
@@ -146,17 +147,26 @@ def compile_rule(code: str) -> Callable[..., int]:
             divisor = node.right
             if ast.unparse(divisor) == "u + 1":
                 continue
+            if (
+                extended
+                and isinstance(divisor, ast.BinOp)
+                and isinstance(divisor.op, ast.Add)
+                and isinstance(divisor.left, ast.Name)
+                and divisor.left.id in {"u", "w", "g", "a", "s", "r"}
+            ):
+                # All the state variables are nonnegative throughout the search.
+                divisor = divisor.right
             if not (
                 isinstance(divisor, ast.Constant)
                 and type(divisor.value) is int
                 and divisor.value > 0
             ):
-                raise ValueError("divisor must be positive literal or u+1")
+                raise ValueError("unsafe or unsupported divisor")
     fn(u=0, w=0, g=0, a=0, s=0, r=64)
     return fn
 
 
-def solve(task: Problem, rule: str) -> dict:
+def solve(task: Problem, rule: str, *, extended: bool = False) -> dict:
     """Every step draws all random choices regardless of policy or acceptance."""
     rng = random.Random(task.seed + 20000)
     order = task.start
@@ -167,7 +177,7 @@ def solve(task: Problem, rule: str) -> dict:
     last = [-1] * 4
     stale = 0
     fixed = MOVES.index(rule) if rule in MOVES else None
-    fn = compile_rule(rule) if fixed is None else None
+    fn = compile_rule(rule, extended=extended) if fixed is None else None
     for t in range(64):
         priority = rng.sample(range(4), 4)
         i, j = rng.sample(range(len(order)), 2)
@@ -230,13 +240,25 @@ variables, decimals, assignments, conditionals or prose."""
 
 
 def proposals(
-    ask: Ask, scores: dict[str, Callable[[str], int]], run: int, *, blind: list[str] | None = None
+    ask: Ask,
+    scores: dict[str, Callable[[str], int]],
+    run: int,
+    *,
+    blind: list[str] | None = None,
+    extended: bool = False,
 ) -> dict:
     histories = {d: dict(fresh=[], memory=[]) for d in DOMAINS}
     for step in range(4):
         seed = 45100 + run * 100 + step
         for source in random.Random(seed).sample([None, *DOMAINS], 4) if step else [None]:
             prompt = PROMPT
+            if extended:
+                prompt = prompt.replace(
+                    "small integer literals", "integer literals 0 through 1000"
+                ).replace(
+                    "(u+1) or a positive literal",
+                    "a positive integer literal or (variable + positive integer literal)",
+                )
             if source:
                 prompt += "\nPrior rules and scores: " + compact(histories[source]["memory"])
             code = (
@@ -245,7 +267,7 @@ def proposals(
                 else ask(prompt, seed, ("rule",)).get("rule", "")
             )
             try:
-                compile_rule(code)
+                compile_rule(code, extended=extended)
             except ValueError:
                 valid = False
             else:
@@ -290,32 +312,40 @@ def select_runs(
     return max(finalists, key=select, default=None)
 
 
-def grader(domain: str, split: str, *, pooled: bool = False) -> Callable[[str], int]:
+def grader(
+    domain: str, split: str, *, pooled: bool = False, extended: bool = False
+) -> Callable[[str], int]:
     cases = pool(domain, split) if pooled else [(domain, i) for i in seeds(split)]
     tasks = [problem(d, i, 8) for d, i in cases]
 
     @cache
     def grade(rule: str) -> int:
-        return round(10000 * mean(reduction(solve(p, rule)) for p in tasks))
+        return round(10000 * mean(reduction(solve(p, rule, extended=extended)) for p in tasks))
 
     return grade
 
 
-def learn(root: Path, live: bool, *, blind_runs: list[list[str]] | None = None) -> dict:
+def learn(
+    root: Path, live: bool, *, blind_runs: list[list[str]] | None = None, extended: bool = False
+) -> dict:
     pooled = blind_runs is not None
-    train = {d: grader(d, "train", pooled=pooled) for d in DOMAINS}
+    train = {d: grader(d, "train", pooled=pooled, extended=extended) for d in DOMAINS}
     runs = []
     for i in range(4):
         folder = root / f"run{i}"
         run = proposals(
-            recorder(folder, live=live), train, i, blind=blind_runs[i] if pooled else None
+            recorder(folder, live=live),
+            train,
+            i,
+            blind=blind_runs[i] if pooled else None,
+            extended=extended,
         )
         runs.append(run)
         (folder / "history.json").write_text(json.dumps(run, indent=2) + "\n")
         print("Finished proposal block", i, flush=True)
     frozen = {}
     for d in DOMAINS:
-        select = grader(d, "select", pooled=pooled)
+        select = grader(d, "select", pooled=pooled, extended=extended)
         frozen[d] = {}
         for arm in ("fresh", "memory"):
             frozen[d][arm] = select_runs([r[d][arm] for r in runs], select)
@@ -368,14 +398,20 @@ def evaluate(root: Path, frozen: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--extended", action="store_true", help="new grammar, both source conditions"
+    )
+    mode.add_argument(
         "--pool", action="store_true", help="reuse the blind draws on two-source histories"
     )
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "cross_domain"
-    if args.pool:
-        # Regenerate the blind histories from pinned raw calls, checking every prompt.
-        learn(root, False)
+    if args.pool or args.extended:
+        if args.extended:
+            root = root / "extended"
+        # The original pool always replays the original blind draws.
+        learn(root, args.live and args.extended, extended=args.extended)
         blind = [
             [
                 row["rule"]
@@ -385,7 +421,10 @@ def main() -> None:
             ]
             for i in range(4)
         ]
-        print("Pooled by excluded target", learn(root / "pool", args.live, blind_runs=blind))
+        print(
+            "Pooled by excluded target",
+            learn(root / "pool", args.live, blind_runs=blind, extended=args.extended),
+        )
         return
     frozen = learn(root, args.live)
     print("Frozen", frozen, flush=True)
