@@ -97,3 +97,33 @@ def test_paired_counts_preserve_matched_outcomes_and_both_alphabets() -> None:
         dict(hidden=True, both=False),
     ]
     assert study.compare(rows, "hidden", "both") == dict(wins=2, losses=1, ties=1)
+
+
+def test_old_prompt_ablation_keeps_draft_and_only_removes_parent_or_rephrases_intent() -> None:
+    from autonomous_discovery import prompt_ablation as ab
+    from autonomous_discovery import self_check
+
+    for i, task in enumerate(study.tasks()[::2]):
+        prompts = ab.prompts(task, i)
+        assert len(set(prompts.values())) == 4
+        assert all(
+            f"Draft expression: {study.render(task.draft, task.names)!r}" in p
+            for p in prompts.values()
+        )
+        assert (
+            prompts["original"].replace(
+                "Current priority (Python integer arithmetic): g+w-a-u\n", ""
+            )
+            == prompts["hidden"]
+        )
+        assert (
+            prompts["explicit"].replace(
+                "Current priority (Python integer arithmetic): g+w-a-u\n", ""
+            )
+            == prompts["explicit_hidden"]
+        )
+        assert "attempts=" in prompts["original"] and "attempts=" not in prompts["explicit"]
+        assert prompts["explicit"].count("Raising ") == 4
+        assert all("Execution check" not in p for p in prompts.values())
+        expected = "".join("I" if s > 0 else "D" for s in task.goal)
+        assert self_check.describe(expected) in prompts["original"]
