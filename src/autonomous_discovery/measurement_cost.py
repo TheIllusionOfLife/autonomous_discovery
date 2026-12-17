@@ -173,8 +173,12 @@ class Board:
         return self._exact(True)
 
 
-def panel(domain: str, seed: int, *, sparse: bool = False) -> Board:
-    """Sample 16 distinct response patterns on 18 binary experiments."""
+class InsufficientPatternsError(ValueError):
+    """The fixed sampling budget did not yield enough distinct responses."""
+
+
+def panel(domain: str, seed: int, *, sparse: bool = False, size: int = 16) -> Board:
+    """Sample distinct response patterns on 18 binary experiments."""
     rng = random.Random(seed)
     if domain == "threshold":
         # A signed dot product above zero (above eight in the sparse follow-up).
@@ -208,12 +212,12 @@ def panel(domain: str, seed: int, *, sparse: bool = False) -> Board:
     patterns = {}
     for _ in range(4096):
         patterns[sample()] = None
-        if len(patterns) == 16:
+        if len(patterns) == size:
             probes = tuple(
                 sum(bit << i for i, bit in enumerate(col)) for col in zip(*patterns, strict=True)
             )
-            return Board(16, probes)
-    raise ValueError(f"insufficient distinct patterns for {domain} seed {seed}")
+            return Board(size, probes)
+    raise InsufficientPatternsError(f"insufficient distinct patterns for {domain} seed {seed}")
 
 
 def summarize(panels: list[dict], blocks: int) -> dict:
