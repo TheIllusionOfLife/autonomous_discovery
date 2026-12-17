@@ -298,6 +298,34 @@ def calibrate(root: Path, live: bool, *, named: bool = False) -> dict:
     return report
 
 
+def planted(root: Path, live: bool) -> dict:
+    """Known intent, one wrong coefficient. Balance coordinate and sign jointly."""
+    items = []
+    for i, bits in enumerate(product((0, 1), repeat=4)):
+        intent = "".join("ID"[b] for b in bits)
+        wrong = 2 * (bits[0] ^ bits[2]) + (bits[1] ^ bits[3])
+        draft = "".join(
+            "+-"[bit ^ (j == wrong)] + symbol
+            for j, (symbol, bit) in enumerate(zip("uwga", bits, strict=True))
+        ).removeprefix("+")
+        row = dict(
+            intent=intent,
+            rule=draft,
+            parent="g+w-a-u",
+            advice="Implement a linear priority with the specified responses.",
+        )
+        ask = recorder(root / "planted" / f"{i:02}", live=live)
+        answers = revise(ask, row, 170000 + i, named=True)
+        checks = {k: inspect_rule(expr, intent, hidden=True) for k, expr in answers.items()}
+        items.append(dict(**row, wrong=FEATURES[wrong], answers=answers, checks=checks))
+    report = dict(
+        items=items,
+        match={arm: sum(v["checks"][arm]["match"] for v in items) for arm in ("retry", "tested")},
+    )
+    (root / "planted.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
@@ -307,10 +335,14 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--declare-only", action="store_true")
     mode.add_argument("--calibrate", action="store_true")
+    mode.add_argument("--planted", action="store_true", help="test named, known sign errors")
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "self_check"
-    if args.named:
+    if args.named or args.planted:
         root = root / "named"
+    if args.planted:
+        print("Known intent", planted(root, args.live)["match"])
+        return
     if args.calibrate:
         result = calibrate(root, args.live, named=args.named)
         print("Calibration", result["exact"], result["per_feature"])
