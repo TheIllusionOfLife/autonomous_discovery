@@ -67,3 +67,35 @@ def test_generated_boards_and_held_out_report_are_reproducible() -> None:
         assert stats["wins"] + stats["ties"] + stats["losses"] == 4
         assert len(stats["block_deltas"]) == 2
         assert stats["mean"] >= result["summary"][domain]["optimal"]["mean"]
+
+
+def test_sparse_experiment_uses_fresh_panels_and_matched_dense_control() -> None:
+    dense = mc.run(blocks=1, per_domain=1, sizes=(1, 8))
+    sparse = mc.run(blocks=1, per_domain=1, sizes=(1, 8), sparse=True)
+    assert sparse["training"][0]["positive"] > 0
+    assert set(dense["training"][0]["seeds"]).isdisjoint(sparse["training"][0]["seeds"])
+    for a, b in zip(dense["panels"], sparse["panels"], strict=True):
+        assert a["seed"] != b["seed"]
+        assert "dense" in b["costs"]
+        board = mc.panel(b["domain"], b["seed"], sparse=True)
+        if b["domain"] != "rectangles":
+            assert sum(p.bit_count() for p in board.probes) < 16 * 18 // 4
+        for name, depths in b["depths"].items():
+            assert len(depths) == 16
+            assert b["costs"][name] == mean(depths) >= b["costs"]["optimal"]
+    rows = [
+        e
+        for seed in sparse["training"][0]["seeds"]
+        for e in mc.panel("threshold", seed).experience()
+    ]
+    assert sparse["panels"][0]["depths"]["dense"] == mc.panel(
+        "threshold", sparse["panels"][0]["seed"], sparse=True
+    ).depths("learned", mc.fit(rows))
+
+
+def test_three_tests_exhaustive_bound_and_balanced_exact_values() -> None:
+    for probes in [(1, 2, 4), (3, 5, 6), (3, 1, 4)]:
+        board = mc.Board(4, probes)
+        assert board.optimal() == (2.25 if probes == (1, 2, 4) else 2)
+        assert board.optimal() <= board.random_cost()
+        assert board.depths("learned", {}) == board.depths("two_step")
