@@ -325,6 +325,21 @@ def grader(
     return grade
 
 
+def select_histories(
+    runs: list[dict], *, pooled: bool, extended: bool, valid_only: bool = False
+) -> dict:
+    frozen = {}
+    for d in DOMAINS:
+        select = grader(d, "select", pooled=pooled, extended=extended)
+        frozen[d] = {}
+        for arm in ("fresh", "memory"):
+            rule = select_runs([r[d][arm] for r in runs], select, valid_only=valid_only)
+            if rule is None:
+                raise ValueError(f"no valid proposals for {d} {arm}")
+            frozen[d][arm] = rule
+    return frozen
+
+
 def learn(
     root: Path, live: bool, *, blind_runs: list[list[str]] | None = None, extended: bool = False
 ) -> dict:
@@ -343,12 +358,7 @@ def learn(
         runs.append(run)
         (folder / "history.json").write_text(json.dumps(run, indent=2) + "\n")
         print("Finished proposal block", i, flush=True)
-    frozen = {}
-    for d in DOMAINS:
-        select = grader(d, "select", pooled=pooled, extended=extended)
-        frozen[d] = {}
-        for arm in ("fresh", "memory"):
-            frozen[d][arm] = select_runs([r[d][arm] for r in runs], select)
+    frozen = select_histories(runs, pooled=pooled, extended=extended)
     (root / "rules.json").write_text(json.dumps(frozen, indent=2) + "\n")
     return frozen
 

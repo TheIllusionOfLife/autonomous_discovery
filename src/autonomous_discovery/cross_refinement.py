@@ -145,9 +145,27 @@ def main() -> None:
     parser.add_argument(
         "--extended", action="store_true", help="test the new grammar on reserved cases"
     )
+    parser.add_argument(
+        "--valid-only", action="store_true", help="exclude failed runs in the extended replay"
+    )
     args = parser.parse_args()
+    if args.valid_only and not args.extended:
+        parser.error("--valid-only requires --extended")
     root = ProjectConfig().data_processed_dir / "cross_domain"
-    if args.extended:
+    if args.valid_only:
+        archive = root / "extended"
+
+        def reselect(source: Path, pooled: bool) -> dict:
+            runs = [
+                json.loads((source / f"run{i}" / "history.json").read_text()) for i in range(4)
+            ]
+            return trial.select_histories(runs, pooled=pooled, extended=True, valid_only=True)
+
+        single = reselect(archive, False)
+        pooled = reselect(archive / "pool", True)
+        folder = archive / "valid_only"
+        folder.mkdir(exist_ok=True)
+    elif args.extended:
         folder = root / "extended"
         single = json.loads((folder / "rules.json").read_text())
         pooled = json.loads((folder / "pool" / "rules.json").read_text())
