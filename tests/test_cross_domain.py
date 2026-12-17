@@ -132,3 +132,28 @@ def test_valid_only_selection_does_not_promote_a_failed_run() -> None:
     assert trial.select_runs([invalid, valid], select) == "-u"
     assert trial.select_runs([invalid, valid], select, valid_only=True) == "w"
     assert trial.select_runs([invalid], select, valid_only=True) is None
+
+
+def test_expanded_grammar_is_opt_in_and_divisors_stay_positive() -> None:
+    args = dict(u=2, w=1, g=3, a=0, s=0, r=1)
+    rule = "g * 1000 // (u+2) + r // (s+1)"
+    with pytest.raises(ValueError):
+        trial.compile_rule(rule)
+    assert trial.compile_rule(rule, extended=True)(**args) == 751
+    for rule in ("1//(s+0)", "g//(w-1)", "1//(u+r)", "g//q", "1001*u", "a//(u+-1)"):
+        with pytest.raises(ValueError):
+            trial.compile_rule(rule, extended=True)
+
+
+def test_expanded_proposals_get_expanded_scores_and_separate_prompts() -> None:
+    calls = []
+
+    def model(prompt, seed, fields):
+        calls.append(prompt)
+        return {"rule": "g * 1000 // (w+1)"}
+
+    scores = {d: trial.grader(d, "train", extended=True) for d in trial.DOMAINS}
+    result = trial.proposals(model, scores, 0, extended=True)
+    assert all("1000" in c for c in calls)
+    assert all(r["score"] is not None for d in result.values() for r in d["memory"])
+    assert not set(trial.seeds("extended")).intersection(trial.seeds("confirm"))
