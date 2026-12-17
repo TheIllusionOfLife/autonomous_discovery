@@ -76,3 +76,16 @@ def test_lean_verifier_runtime_status_empty_sandbox_prefix_is_unavailable() -> N
 
     assert status["sandbox_available"] is False
     assert status["runtime_ready"] is False
+
+
+def test_failed_proof_keeps_lean_stdout_alongside_lake_stderr() -> None:
+    runner = FakeRunner(
+        available=True,
+        result=LeanResult("Candidate.lean:3:2: error: type mismatch", "lake warning", 1, False),
+    )
+    result = LeanVerifier(runner=runner, require_sandbox=False).verify(
+        "theorem T : False", "by\n  trivial"
+    )
+    assert not result.success
+    assert "type mismatch" in result.stderr
+    assert "lake warning" in result.stderr

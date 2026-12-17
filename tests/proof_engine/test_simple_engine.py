@@ -19,3 +19,12 @@ def test_simple_proof_engine_generates_three_attempts() -> None:
     assert attempts[0].proof_script == "by\n  exact?"
     assert attempts[1].proof_script == "by\n  aesop"
     assert attempts[2].proof_script == "by\n  simp"
+
+
+def test_fourth_attempt_is_opt_in() -> None:
+    candidate = ConjectureCandidate("T", "theorem T : True", "", "template-v1", 0.0)
+    engine = SimpleProofEngine()
+    attempts = engine.build_attempts(candidate, max_attempts=4)
+    assert attempts[:3] == engine.build_attempts(candidate)
+    assert len(attempts) == 4
+    assert attempts[-1].proof_script == "by\n  simp <;> tauto"

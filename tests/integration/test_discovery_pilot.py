@@ -1,0 +1,107 @@
+"""Check the pilot against the local Mathlib snapshot."""
+
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from autonomous_discovery.config import ProjectConfig
+from autonomous_discovery.conjecture_generator.models import ConjectureCandidate
+from autonomous_discovery.lean_bridge.runner import LeanRunner
+from autonomous_discovery.proof_engine.simple_engine import SimpleProofEngine
+from autonomous_discovery.verifier.lean_verifier import LeanVerifier
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def project() -> Path:
+    project = ProjectConfig().lean_project_dir
+    if not (project / ".lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean").exists():
+        pytest.skip("Requires a built Mathlib snapshot")
+    return project
+
+
+def test_pilot_certificates(tmp_path: Path, project: Path) -> None:
+    certificate = project / "DiscoveryPilot.lean"
+    checks = tmp_path / "Check.lean"
+    names = [
+        "rankCounterexample",
+        "rankWithSurjection",
+        "fieldDichotomy",
+        "piSpanIff",
+        "piSpanOfZero",
+        "piSpanCounterexample",
+    ]
+    checks.write_text(
+        certificate.read_text() + "".join(f"\n#print axioms DiscoveryPilot.{n}\n" for n in names)
+    )
+    result = subprocess.run(
+        ["lake", "env", "lean", "-DwarningAsError=true", str(checks)],
+        cwd=project,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    for name in names:
+        assert f"'DiscoveryPilot.{name}'" in result.stdout
+    assert "sorryAx" not in result.stdout
+
+
+def test_archived_statement_probe(tmp_path: Path, project: Path) -> None:
+    """Replay only the reviewed headers, never arbitrary new model output."""
+    archive = (
+        ProjectConfig().project_root
+        / "results/experiments/2026-02-13_initial-validation/phase2_ollama/phase2_attempts.jsonl"
+    ).read_bytes()
+    digest = "c97fe2b5772c36e62215afac8fb41ccf12ee9bc2b357da95c4b06ada5ae7091d"
+    if hashlib.sha256(archive).hexdigest() != digest:
+        pytest.fail("Review the changed archive before executing any Lean input")
+    headers = dict.fromkeys(json.loads(line)["statement"] for line in archive.splitlines())
+    assert len(headers) == 14
+    lines = ["import Mathlib"]
+    owners: dict[int, str] = {}
+    for header in headers:
+        name = header.split()[1]
+        for line in (header + " := by skip").splitlines():
+            lines.append(line)
+            owners[len(lines)] = name
+    probe = tmp_path / "Probe.lean"
+    probe.write_text("\n".join(lines) + "\n")
+    result = subprocess.run(
+        ["lake", "env", "lean", "--json", str(probe)],
+        cwd=project,
+        text=True,
+        capture_output=True,
+    )
+    # 'skip' deliberately leaves the proof open, so only additional errors count.
+    assert result.returncode == 1, result.stderr
+    seen, rejected = set(), set()
+    for line in result.stdout.splitlines():
+        msg = json.loads(line)
+        if msg["severity"] != "error":
+            continue
+        name = owners[msg["pos"]["line"]]
+        seen.add(name)
+        if not msg["data"].startswith("unsolved goals"):
+            rejected.add(name)
+            print(name, msg["data"].splitlines()[0])
+    assert seen == set(owners.values())
+    assert seen - rejected == {"Ring.ofIsUnitOrEqZero"}
+
+
+def test_fourth_attempt_solves_archived_field_goal(project: Path) -> None:
+    candidate = ConjectureCandidate(
+        gap_missing_decl="Ring.ofIsUnitOrEqZero",
+        lean_statement="theorem Ring.ofIsUnitOrEqZero {α} [Field α] (a : α) : IsUnit a ∨ a = 0",
+        rationale="Replay the only well-typed archived header.",
+        model_id="gpt-oss:20b",
+        temperature=0.0,
+    )
+    attempts = SimpleProofEngine().build_attempts(candidate, max_attempts=4)
+    assert len(attempts) == 4
+    verifier = LeanVerifier(runner=LeanRunner(project_dir=project), require_sandbox=False)
+    result = verifier.verify(attempts[3].statement, attempts[3].proof_script)
+    assert result.success, result.stderr

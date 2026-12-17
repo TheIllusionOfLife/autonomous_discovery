@@ -34,7 +34,7 @@ class LeanVerifier:
         r"^\s*theorem\s+[A-Za-z_][A-Za-z0-9_]*\s*:\s*True\s*$"
     )
     _proof_pattern: re.Pattern[str] = re.compile(
-        r"^\s*by\s*\n\s*(exact\?|aesop|simp|trivial)\s*$",
+        r"^\s*by\s*\n\s*(exact\?|aesop|simp|simp <;> tauto|trivial)\s*$",
         re.IGNORECASE,
     )
 
@@ -107,11 +107,15 @@ class LeanVerifier:
                 cmd,
                 timeout=self.timeout,
             )
+            # Lean writes elaboration errors to stdout, while Lake uses stderr.
+            diagnostics = result.stderr
+            if not result.success and result.stdout:
+                diagnostics = "\n".join(filter(None, (result.stdout, result.stderr)))
             return VerificationResult(
                 statement=statement,
                 proof_script=proof_script,
                 success=result.success,
-                stderr=self._sanitize_stderr(result.stderr, tmp_dir),
+                stderr=self._sanitize_stderr(diagnostics, tmp_dir),
                 timed_out=result.timed_out,
             )
 

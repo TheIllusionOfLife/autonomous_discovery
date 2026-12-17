@@ -27,6 +27,7 @@ class SimpleProofEngine:
             "by\n  exact?",
             "by\n  aesop",
             "by\n  simp",
+            "by\n  simp <;> tauto",
         ]
         capped = scripts[:max_attempts]
         return [
