@@ -5,6 +5,7 @@ distinct rows. A policy only observes the surviving set, never the row index.
 Costs inside the recursion are sums over secrets, divided by N at reporting.
 """
 
+import argparse
 import json
 import random
 from collections import defaultdict
@@ -155,19 +156,20 @@ class Board:
         return self._exact(True)
 
 
-def panel(domain: str, seed: int) -> Board:
+def panel(domain: str, seed: int, *, sparse: bool = False) -> Board:
     """Sample 16 distinct response patterns on 18 binary experiments."""
     rng = random.Random(seed)
     if domain == "threshold":
-        # Positive signed dot product of two 48-dimensional +/-1 vectors.
+        # A signed dot product above zero (above eight in the sparse follow-up).
+        cutoff = 20 if sparse else 24
         inputs = [rng.getrandbits(48) for _ in range(18)]
 
         def sample() -> tuple[bool, ...]:
             weights = rng.getrandbits(48)
-            return tuple((weights ^ x).bit_count() < 24 for x in inputs)
+            return tuple((weights ^ x).bit_count() < cutoff for x in inputs)
 
     elif domain == "switches":
-        tests = [set(rng.sample(range(64), 8)) for _ in range(18)]
+        tests = [set(rng.sample(range(64), 2 if sparse else 8)) for _ in range(18)]
 
         def sample() -> tuple[bool, ...]:
             switches = set(rng.sample(range(64), 3))
@@ -215,22 +217,33 @@ def summarize(panels: list[dict], blocks: int) -> dict:
     return summary
 
 
-def run(blocks: int = 16, per_domain: int = 8, sizes: tuple[int, ...] = (1, 8, 64)) -> dict:
+def run(
+    blocks: int = 16,
+    per_domain: int = 8,
+    sizes: tuple[int, ...] = (1, 8, 64),
+    *,
+    sparse: bool = False,
+) -> dict:
+    offset = 10000000 if sparse else 0
     training, panels = [], []
     for block in range(blocks):
-        seeds = [73000000 + block * 10000 + j for j in range(max(sizes))]
+        seeds = [offset + 73000000 + block * 10000 + j for j in range(max(sizes))]
         rows = []
         models = {}
         for j, seed in enumerate(seeds, 1):
-            rows.extend(panel("threshold", seed).experience())
+            rows.extend(panel("threshold", seed, sparse=sparse).experience())
             if j in sizes:
                 models[f"learned_{j}"] = fit(rows)
-        models["shuffled"] = fit(shuffle_labels(rows, 74000000 + block))
-        training.append(dict(seeds=seeds, states=len(rows)))
+        models["shuffled"] = fit(shuffle_labels(rows, offset + 74000000 + block))
+        if sparse:
+            # Same seeds, number of source panels and simulation algorithm.
+            dense = [e for seed in seeds for e in panel("threshold", seed).experience()]
+            models["dense"] = fit(dense)
+        training.append(dict(seeds=seeds, states=len(rows), positive=sum(y > 0 for _, y in rows)))
         for i, domain in enumerate(DOMAINS):
             for j in range(per_domain):
-                seed = 75000000 + block * 10000 + i * 1000 + j
-                board = panel(domain, seed)
+                seed = offset + 75000000 + block * 10000 + i * 1000 + j
+                board = panel(domain, seed, sparse=sparse)
                 depths = {arm: board.depths(arm) for arm in ("balance", "two_step", "rollout")}
                 depths.update({k: board.depths("learned", v) for k, v in models.items()})
                 costs = {k: mean(v) for k, v in depths.items()}
@@ -243,10 +256,14 @@ def run(blocks: int = 16, per_domain: int = 8, sizes: tuple[int, ...] = (1, 8, 6
 
 
 def main() -> None:
-    report = run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sparse", action="store_true", help="run the rare-positive follow-up")
+    sparse = parser.parse_args().sparse
+    report = run(blocks=32, per_domain=16, sparse=True) if sparse else run()
+    filename = "sparse.json" if sparse else "report.json"
     root = ProjectConfig().data_processed_dir / "measurement_cost"
     root.mkdir(parents=True, exist_ok=True)
-    (root / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    (root / filename).write_text(json.dumps(report, indent=2) + "\n")
     for domain, summary in report["summary"].items():
         print(domain)
         for policy, row in summary.items():
