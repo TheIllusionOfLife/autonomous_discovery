@@ -57,9 +57,9 @@ def test_equal_novel_counts_and_no_scores_in_blind_or_distilled_prompts() -> Non
     fresh = rep.blind(draw, 0)
     assert len(calls) == 4 and all("98765" not in p for p, _, _ in calls)
     calls.clear()
-    run = rep.propose(draw, 0, fresh, lambda c: 98765, lambda c: 0)
+    run = rep.propose(draw, 0, fresh, lambda c: 98765, lambda c: 0, ("no data", fresh))
     assert len(calls) == 12
-    for arm in ("blind", "history", "principle", "update", "random"):
+    for arm in ("blind", "history", "principle", "update", "random", "generic"):
         rows = run["rows"][arm]
         assert len(set(r["code"] for r in rows) - set(archive)) == 4
         assert run["chosen"][arm] == rows[0]["code"]
@@ -95,12 +95,20 @@ def test_uncertainty_resamples_seeds_and_proposal_blocks_as_pairs() -> None:
 def test_evaluate_frozen_policies_on_all_unseen_tasks_and_roundtrip(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(rep, "TEST", range(8000, 8003))
     monkeypatch.setattr(rep, "BLOCKS", 2)
-    chosen = dict(blind="2221", principle="2221", update="2232", history="2223", random="2231")
+    chosen = dict(
+        blind="2221",
+        generic="2221",
+        principle="2221",
+        update="2232",
+        history="2223",
+        random="2231",
+    )
     frozen = {d: [chosen, chosen] for d in rep.trial.DOMAINS}
     result = rep.evaluate(tmp_path, frozen)
     for domain in (*rep.trial.DOMAINS, "mean"):
         assert result[domain]["paired"]["principle_vs_blind"]["delta_pp"] == 0
         assert result[domain]["reduction"]["blind"] == result[domain]["reduction"]["balanced"]
+        assert result[domain]["paired"]["principle_vs_generic"]["delta_pp"] == 0
         assert len(result[domain]["paired"]["update_vs_history"]["blocks_pp"]) == 2
     data = json.loads((tmp_path / "test_compression.json").read_text())
     assert [v["seed"] for v in data] == list(rep.TEST)
@@ -108,3 +116,21 @@ def test_evaluate_frozen_policies_on_all_unseen_tasks_and_roundtrip(tmp_path, mo
     monkeypatch.setattr(rep.trial, "unpack", lambda buf: b"")
     with pytest.raises(ValueError, match="compression"):
         rep.evaluate(tmp_path, frozen)
+
+
+def test_generic_advice_has_same_budget_and_seeds_without_source_results() -> None:
+    calls = []
+
+    def draw(prompt, seed, choices):
+        calls.append((prompt, seed, choices))
+        if choices is None:
+            return "Explore unused moves"
+        return choices[0]
+
+    advice, codes = rep.generic(draw, 2)
+    assert len(set(codes) - set(rep.archive_for(2))) == 4
+    assert [seed for p, seed, c in calls] == [93002, 92200, 92201, 92202, 92203]
+    assert all("Past codes" not in p for p, seed, c in calls)
+    assert all(advice in p for p, seed, c in calls[1:])
+    assert "Infer one short qualitative principle" in calls[0][0]
+    assert all("Explore unused moves" in p for p, _, _ in calls[1:])
