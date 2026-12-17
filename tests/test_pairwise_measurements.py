@@ -42,7 +42,10 @@ def test_policy_only_needs_prediction_table_at_inference(monkeypatch: pytest.Mon
     assert engine.play(np.zeros_like(model))[0] == expected
     depths, first = engine.play(model, ties_only=True)
     assert sum(2**-d for d in depths) == 1
-    bound = lambda p: sum(board.estimate(c, {}) for c in p)
+
+    def bound(p: pm.Split) -> float:
+        return sum(board.estimate(c, {}) for c in p)
+
     assert bound(first) == min(map(bound, board.splits(board.root)))
 
 
