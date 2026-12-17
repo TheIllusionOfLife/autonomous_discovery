@@ -144,12 +144,104 @@ def collect(root: Path, live: bool) -> list[dict]:
     return records
 
 
+def score(task: Task, row: dict) -> dict:
+    """Select on each test set, then verify by exact coefficient identity."""
+    generated = [parse_test(text) for text in row["tests"]]
+    if len(generated) != 4 or len(row["independent"]) != 4:
+        raise ValueError("incomplete trial")
+    basis = [tuple(int(i == j) for j in range(4)) for i in range(4)]
+    mechanical = [(x, value(task.goal, x)) for x in basis]
+    relabeled = [(t[0], value(task.goal, t[0])) if t else None for t in generated]
+    independent = [coefficients(code, task.names) for code in row["independent"]]
+    adaptive = independent[:3] + [coefficients(row["adaptive"], task.names)]
+    plans = {
+        "mechanical": (independent, mechanical),
+        "generated": (independent, generated),
+        "relabeled": (independent, relabeled),
+        "adaptive": (adaptive, generated),
+        "adaptive_mechanical": (adaptive, mechanical),
+    }
+    selected = {key: select(pool, tests) for key, (pool, tests) in plans.items()}
+    correct = {key: coefficients(row[key], task.names) == task.goal for key in ("both", "draft")}
+    correct["hidden"] = independent[0] == task.goal
+    for key, index in selected.items():
+        correct[key] = index is not None and plans[key][0][index] == task.goal
+    # How many hypotheses (including the reference) give identical outputs
+    # on all the well-formed input vectors? Independent of the model's labels.
+    indistinguishable = sum(
+        all(value(rule, t[0]) == t[1] for t in relabeled if t)
+        for rule in product((-1, 1), repeat=4)
+    )
+    return dict(
+        names=task.names,
+        goal=task.goal,
+        selected=selected,
+        correct=correct,
+        valid_tests=sum(t is not None for t in generated),
+        correct_tests=sum(
+            t is not None and t == ref for t, ref in zip(generated, relabeled, strict=True)
+        ),
+        indistinguishable=indistinguishable,
+        valid_candidates=sum(v is not None for v in independent),
+        distinct_candidates=len(set(independent) - {None}),
+        fourth_correct=independent[3] == task.goal,
+        revised_correct=adaptive[3] == task.goal,
+    )
+
+
+def compare(rows: list[dict], left: str, right: str) -> dict:
+    wins = sum(v[left] and not v[right] for v in rows)
+    losses = sum(v[right] and not v[left] for v in rows)
+    return dict(wins=wins, losses=losses, ties=len(rows) - wins - losses)
+
+
+def summarize(items: list[dict]) -> dict:
+    rows = [v["correct"] for v in items]
+    contrasts = [
+        ("hidden", "both"),
+        ("hidden", "draft"),
+        ("mechanical", "hidden"),
+        ("generated", "mechanical"),
+        ("generated", "hidden"),
+        ("relabeled", "generated"),
+        ("adaptive", "generated"),
+        ("adaptive_mechanical", "mechanical"),
+    ]
+    return dict(
+        tasks=len(items),
+        correct={k: sum(r[k] for r in rows) for k in rows[0]},
+        paired={f"{a}_vs_{b}": compare(rows, a, b) for a, b in contrasts},
+        unique_by_tests=sum(v["indistinguishable"] == 1 for v in items),
+        **{
+            k: sum(v[k] for v in items)
+            for k in (
+                "valid_tests",
+                "correct_tests",
+                "valid_candidates",
+                "distinct_candidates",
+                "fourth_correct",
+                "revised_correct",
+            )
+        },
+    )
+
+
+def evaluate(root: Path, records: list[dict]) -> dict:
+    items = [score(t, r) for t, r in zip(tasks(), records, strict=True)]
+    report = {n: summarize([v for v in items if v["names"] == n]) for n in NAMES}
+    report["all"] = summarize(items)
+    for filename, body in (("scores", items), ("summary", report)):
+        (root / f"{filename}.json").write_text(json.dumps(body, indent=2) + "\n")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "independent_tests"
-    collect(root, args.live)
+    records = collect(root, args.live)
+    print(evaluate(root, records)["all"])
 
 
 if __name__ == "__main__":
