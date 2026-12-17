@@ -7,6 +7,7 @@ model's ability to propose or implement a rule.
 
 import json
 import random
+from collections import Counter
 from functools import cache
 from itertools import combinations, product
 from statistics import mean
@@ -57,6 +58,25 @@ def curve(inputs: dict[Vector, Inputs], targets: list[Vector]) -> dict[str, floa
     return result
 
 
+@cache
+def uniform_rate(points: Inputs) -> float:
+    """Exact identification probability for four uniform draws with replacement."""
+    success = 0
+    for target in RULES:
+        matches = Counter(
+            frozenset(r for r in RULES if value(r, x) == value(target, x)) for x in points
+        )
+        states = Counter({frozenset(RULES): 1})
+        for _ in range(4):
+            updated = Counter()
+            for remaining, count in states.items():
+                for possible, frequency in matches.items():
+                    updated[remaining & possible] += count * frequency
+            states = updated
+        success += states[frozenset([target])]
+    return success / (len(RULES) * len(points) ** 4)
+
+
 def run(records: list[dict]) -> dict:
     pools = {name: {} for name in NAMES}
     for task, record in zip(tasks(), records, strict=True):
@@ -74,6 +94,7 @@ def run(records: list[dict]) -> dict:
             panels[f"{source}_to_{destination}_{i}"] = curve(pool, held)
     return dict(
         folds=[left, right],
+        uniform=uniform_rate(tuple(product(range(4), repeat=4))),
         panels=panels,
         mean={k: mean(panel[k] for panel in panels.values()) for k in ("1", "2", "4", "8")},
     )
@@ -83,7 +104,7 @@ def main() -> None:
     root = ProjectConfig().data_processed_dir / "independent_tests"
     report = run(json.loads((root / "records.json").read_text()))
     (root / "input_transfer.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(report["panels"], report["mean"])
+    print(report["panels"], report["mean"], report["uniform"])
 
 
 if __name__ == "__main__":
