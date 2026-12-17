@@ -136,3 +136,32 @@ def test_new_mutation_alphabet_preserves_old_seed_schedule() -> None:
             policy.STARTS[0], seed, leaves=("c", "n", "t", "1", "2")
         )
         policy.validate(evo.mutate(policy.PINNED, seed, leaves=policy.ALPHABET))
+
+
+def test_paired_budgets_reuse_exact_environments_and_preserve_seed_schedule() -> None:
+    assert list(policy.PAIRED) == list(range(32)) + list(range(48, 80))
+    for domain in policy.DOMAINS:
+        for i in (0, 15, 16, 31, 48, 79):
+            assert (
+                policy.run_seed(domain, i)
+                == 100 + 32 * (i // 16) + 16 * policy.DOMAINS.index(domain) + i % 16
+            )
+    result = policy.paired_panel("locations", 1)
+    assert result["children"]["greedy"] == result["edits"]["greedy"]
+    assert result["children"]["rank_only"] == result["edits"]["rank_only"]
+    for rule, row in result["children"].items():
+        assert row["candidates"] == 32
+        assert result["edits"][rule]["edits"] == 32
+        assert 0 <= row["score"] <= 256
+    assert result["children"]["gemma"]["program"] == list(
+        policy.contest(*policy.panels("locations", 1), 117)(policy.PINNED)["program"]
+    )
+
+
+def test_paired_report_aggregates_by_panel_not_target() -> None:
+    a = {"score": 100, "edits": 40, "candidates": 32}
+    b = {"score": 98, "edits": 32, "candidates": 32}
+    result = policy.compare(
+        [{"greedy": a, "gemma": b}, {"greedy": b, "gemma": a}, {"greedy": a, "gemma": a}]
+    )
+    assert result["gemma"] == dict(hits=298, edits=112, candidates=96, wins=1, losses=1)
