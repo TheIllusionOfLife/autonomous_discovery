@@ -162,3 +162,19 @@ def test_generated_feature_and_lifted_rank(project: Path, tmp_path: Path) -> Non
     with pytest.raises(RuntimeError, match="Lean"):
         certify_active((1, 1), rank, lifted, project, bad)
     assert not (bad / "Active.lean").exists()
+
+
+def test_blind_ring_certificate(project: Path, tmp_path: Path) -> None:
+    source = (project / "BlindRing.lean").read_text()
+    names = ["BlindRing.card_words", "BlindRing.periodCriterion"]
+    checks = tmp_path / "CheckBlind.lean"
+    checks.write_text(source + "".join(f"\n#print axioms {n}\n" for n in names))
+    result = subprocess.run(
+        ["lake", "env", "lean", "-DwarningAsError=true", str(checks)],
+        cwd=project,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "sorryAx" not in result.stdout
+    assert all(f"'{name}'" in result.stdout for name in names)
