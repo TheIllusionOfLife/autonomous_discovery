@@ -34,6 +34,7 @@ def seeds(split: str) -> range:
         "select": (2000, 24),
         "test": (3000, 64),
         "large": (4000, 64),
+        "confirm": (5000, 256),
     }[split]
     return range(start, start + size)
 
@@ -228,7 +229,9 @@ min(x,y) max(x,y) and // with divisor (u+1) or a positive literal. No other
 variables, decimals, assignments, conditionals or prose."""
 
 
-def proposals(ask: Ask, scores: dict[str, Callable[[str], int]], run: int) -> dict:
+def proposals(
+    ask: Ask, scores: dict[str, Callable[[str], int]], run: int, *, blind: list[str] | None = None
+) -> dict:
     histories = {d: dict(fresh=[], memory=[]) for d in DOMAINS}
     for step in range(4):
         seed = 45100 + run * 100 + step
@@ -236,7 +239,11 @@ def proposals(ask: Ask, scores: dict[str, Callable[[str], int]], run: int) -> di
             prompt = PROMPT
             if source:
                 prompt += "\nPrior rules and scores: " + compact(histories[source]["memory"])
-            code = ask(prompt, seed, ("rule",)).get("rule", "")
+            code = (
+                blind[step]
+                if source is None and blind is not None
+                else ask(prompt, seed, ("rule",)).get("rule", "")
+            )
             try:
                 compile_rule(code)
             except ValueError:
@@ -256,8 +263,36 @@ def winner(rows: list[dict]) -> str:
     return max(valid, key=lambda r: r["score"])["rule"] if valid else "-u"
 
 
-def grader(domain: str, split: str) -> Callable[[str], int]:
-    tasks = [problem(domain, i, 8) for i in seeds(split)]
+def initial_rules(draws: list[str]) -> list[str]:
+    result = []
+    for code in draws:
+        try:
+            compile_rule(code)
+        except ValueError:
+            code = "-u"
+        result.append(code)
+    return result
+
+
+def pool(target: str, split: str) -> list[tuple[str, int]]:
+    others = [d for d in DOMAINS if d != target]
+    return [(others[i % 2], seed) for i, seed in enumerate(seeds(split))]
+
+
+def select_runs(
+    runs: list[list[dict]], select: Callable[[str], int], *, valid_only: bool = False
+) -> str | None:
+    finalists = [
+        winner(rows)
+        for rows in runs
+        if not valid_only or any(r["score"] is not None for r in rows)
+    ]
+    return max(finalists, key=select, default=None)
+
+
+def grader(domain: str, split: str, *, pooled: bool = False) -> Callable[[str], int]:
+    cases = pool(domain, split) if pooled else [(domain, i) for i in seeds(split)]
+    tasks = [problem(d, i, 8) for d, i in cases]
 
     @cache
     def grade(rule: str) -> int:
@@ -266,22 +301,24 @@ def grader(domain: str, split: str) -> Callable[[str], int]:
     return grade
 
 
-def learn(root: Path, live: bool) -> dict:
-    train = {d: grader(d, "train") for d in DOMAINS}
+def learn(root: Path, live: bool, *, blind_runs: list[list[str]] | None = None) -> dict:
+    pooled = blind_runs is not None
+    train = {d: grader(d, "train", pooled=pooled) for d in DOMAINS}
     runs = []
     for i in range(4):
         folder = root / f"run{i}"
-        run = proposals(recorder(folder, live=live), train, i)
+        run = proposals(
+            recorder(folder, live=live), train, i, blind=blind_runs[i] if pooled else None
+        )
         runs.append(run)
         (folder / "history.json").write_text(json.dumps(run, indent=2) + "\n")
         print("Finished proposal block", i, flush=True)
     frozen = {}
     for d in DOMAINS:
-        select = grader(d, "select")
+        select = grader(d, "select", pooled=pooled)
         frozen[d] = {}
         for arm in ("fresh", "memory"):
-            finalists = [winner(r[d][arm]) for r in runs]
-            frozen[d][arm] = max(finalists, key=select)
+            frozen[d][arm] = select_runs([r[d][arm] for r in runs], select)
     (root / "rules.json").write_text(json.dumps(frozen, indent=2) + "\n")
     return frozen
 
@@ -331,8 +368,25 @@ def evaluate(root: Path, frozen: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument(
+        "--pool", action="store_true", help="reuse the blind draws on two-source histories"
+    )
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "cross_domain"
+    if args.pool:
+        # Regenerate the blind histories from pinned raw calls, checking every prompt.
+        learn(root, False)
+        blind = [
+            [
+                row["rule"]
+                for row in json.loads((root / f"run{i}" / "history.json").read_text())["route"][
+                    "fresh"
+                ]
+            ]
+            for i in range(4)
+        ]
+        print("Pooled by excluded target", learn(root / "pool", args.live, blind_runs=blind))
+        return
     frozen = learn(root, args.live)
     print("Frozen", frozen, flush=True)
     evaluate(root, frozen)
