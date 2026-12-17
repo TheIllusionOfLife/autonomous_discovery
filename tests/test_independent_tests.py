@@ -53,3 +53,47 @@ def test_generation_order_isolation_and_equal_budgets() -> None:
     assert "1 0 0 0 = 1" in adaptive and "-u-w-g-a" in adaptive
     assert sum(p == seen[4][0] for p, s, f in seen[6:]) == 1
     assert all("Draft:" not in p and "Earlier implementation:" not in p for p, s, f in seen[4:])
+
+
+def test_generated_tests_select_without_reference_and_allow_bad_advice() -> None:
+    task = study.tasks()[0]
+    row = dict(
+        both="?",
+        draft="-u+w+g+a",
+        tests=["1 0 0 0 = -1"] * 4,
+        independent=["-u+w+g+a", "u+w+g+a", "bad", "-u+w+g+a"],
+        adaptive="u+w+g+a",
+    )
+    report = study.score(task, row)
+    assert report["valid_tests"] == 4 and report["correct_tests"] == 0
+    assert report["distinct_candidates"] == 2
+    assert report["correct"] == dict(
+        both=False,
+        draft=False,
+        hidden=False,
+        mechanical=True,
+        generated=False,
+        relabeled=True,
+        adaptive=False,
+        adaptive_mechanical=True,
+    )
+    assert report["selected"]["generated"] == 0 and report["selected"]["mechanical"] == 1
+    assert report["indistinguishable"] == 8
+
+
+def test_no_test_or_candidate_fallback_manufactures_success() -> None:
+    row = dict(both="", draft="", tests=[""] * 4, independent=[""] * 4, adaptive="u+w+g+a")
+    report = study.score(study.tasks()[0], row)
+    assert report["valid_tests"] == 0 and report["indistinguishable"] == 16
+    assert report["selected"]["mechanical"] is None and not report["correct"]["generated"]
+    assert report["selected"]["adaptive"] == 3 and report["correct"]["adaptive_mechanical"]
+
+
+def test_paired_counts_preserve_matched_outcomes_and_both_alphabets() -> None:
+    rows = [
+        dict(hidden=True, both=True),
+        dict(hidden=False, both=True),
+        dict(hidden=True, both=False),
+        dict(hidden=True, both=False),
+    ]
+    assert study.compare(rows, "hidden", "both") == dict(wins=2, losses=1, ties=1)
