@@ -178,3 +178,19 @@ def test_blind_ring_certificate(project: Path, tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "sorryAx" not in result.stdout
     assert all(f"'{name}'" in result.stdout for name in names)
+
+
+def test_periodic_scoring_bound(project: Path, tmp_path: Path) -> None:
+    """The score claims all-length equality after only a finite prefix."""
+    source = (project / "PeriodicScore.lean").read_text()
+    checks = tmp_path / "CheckPeriods.lean"
+    name = "PeriodicScore.prefixSuffices"
+    checks.write_text(source + f"\n#print axioms {name}\n")
+    result = subprocess.run(
+        ["lake", "env", "lean", "-DwarningAsError=true", str(checks)],
+        cwd=project,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "sorryAx" not in result.stdout and f"'{name}'" in result.stdout
