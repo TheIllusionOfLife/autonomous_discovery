@@ -256,12 +256,40 @@ def evaluate(root: Path, rows: list[dict]) -> dict:
     return report
 
 
+def calibrate(root: Path, live: bool) -> dict:
+    """Separate positive control with explicit, fully specified directions."""
+    items = []
+    for i, signs in enumerate(product("ID", repeat=4)):
+        advice = "\n".join(
+            f"Higher {name} should {verb} priority."
+            for name, verb in zip(
+                "uwga", ("increase" if c == "I" else "decrease" for c in signs), strict=True
+            )
+        )
+        row = dict(parent="g+w-a-u", advice=advice)
+        actual = declare(root / "calibration" / f"{i:02}", live, row, 160000 + i)
+        items.append(dict(expected="".join(signs), actual=actual, advice=advice))
+    report = dict(
+        exact=sum(x["actual"] == x["expected"] for x in items),
+        per_feature=[sum(x["actual"][j] == x["expected"][j] for x in items) for j in range(4)],
+        items=items,
+    )
+    (root / "calibration.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
-    parser.add_argument("--declare-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--declare-only", action="store_true")
+    mode.add_argument("--calibrate", action="store_true")
     args = parser.parse_args()
     root = ProjectConfig().data_processed_dir / "self_check"
+    if args.calibrate:
+        result = calibrate(root, args.live)
+        print("Calibration", result["exact"], result["per_feature"])
+        return
     cases = declarations(root, args.live)
     if not args.declare_only:
         answers = revisions(root, args.live, cases)
