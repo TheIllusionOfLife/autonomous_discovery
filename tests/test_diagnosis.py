@@ -73,3 +73,50 @@ def test_selection_keeps_parent_on_ties_invalid_or_lower_score_and_inherits_winn
         result = study.select(first["next"], child, scores.__getitem__)
         assert result["next"] == "g"
         assert (result["candidate_score"] is None) == (child not in scores)
+
+
+def test_two_generations_per_arm_only_inherit_their_own_winner(tmp_path, monkeypatch) -> None:
+    from autonomous_discovery import diagnosis as study
+
+    def record(folder, live):
+        folder.mkdir(parents=True)
+
+        def ask(prompt, seed, fields):
+            if fields == ("advice",):
+                return {"advice": "log" if "Runs [" in prompt else "plain"}
+            return {"rule": "g" if "idea: log" in prompt else "a"}
+
+        return ask
+
+    monkeypatch.setattr(study, "recorder", record)
+    monkeypatch.setattr(study, "grader", lambda tasks: lambda rule: int(rule in ("a", "g")))
+    monkeypatch.setattr(study.rep, "BLOCKS", 1)
+    frozen = study.fit(tmp_path, False)
+    for blocks in frozen.values():
+        assert blocks[0]["alone2"] == blocks[0]["alone1"] == "a"
+        assert blocks[0]["records2"] == blocks[0]["records1"] == "g"
+    assert (tmp_path / "frozen.json").is_file()
+
+
+def test_holdout_includes_failed_runs_and_audits_fixed_comparators(tmp_path, monkeypatch) -> None:
+    import json
+    import pytest
+    from autonomous_discovery import diagnosis as study
+
+    monkeypatch.setattr(study, "TEST", range(15000, 15003))
+    monkeypatch.setattr(study.rep, "BLOCKS", 1)
+    frozen = {
+        d: [dict(parent="u", records1="u", records2="-u", alone1="u", alone2="u")]
+        for d in trial.DOMAINS
+    }
+    report = study.evaluate(tmp_path, frozen)
+    for d in (*trial.DOMAINS, "mean"):
+        assert report[d]["heavy"]["parent"] == 1
+        assert report[d]["heavy"]["cap"] == report[d]["heavy"]["records2"] == 0
+        assert report[d]["paired"]["alone2_vs_parent"]["delta_pp"] == 0
+        assert report[d]["reduction"]["records2"] == report[d]["reduction"]["balanced"]
+        assert "records2_vs_alone2" in report[d]["paired"]
+    assert json.loads((tmp_path / "summary.json").read_text()) == report
+    monkeypatch.setattr(study.trial, "unpack", lambda buf: b"")
+    with pytest.raises(ValueError, match="compression"):
+        study.evaluate(tmp_path, frozen)
