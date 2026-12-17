@@ -238,7 +238,7 @@ def transfer(
             play = contest(
                 fit,
                 test,
-                100 + 16 * DOMAINS.index(domain) + i + 32 * cohort,
+                run_seed(domain, i + 16 * cohort),
                 limit_edits=limit_edits,
             )
             runs = {k: play(rule) for k, rule in rules.items()}
@@ -303,6 +303,76 @@ def refine_and_freeze(folder: Path) -> dict[str, Rule]:
     return frozen
 
 
+# Panels 0..31 cross the budgets from the original comparison. Reserve
+# 48..79 for replication. Panels 32..47 were used for outer refinement.
+PAIRED = (*range(32), *range(48, 80))
+PAIRED_RULES = {
+    "greedy": GREEDY,
+    "gemma": PINNED,
+    "rank_only": (PINNED[0], "1"),
+    "depth_only": ("f", PINNED[1]),
+    "outer_restart": ("b - f + a - u * s + l + s", PINNED[1]),
+    "outer_inherit": ("b - f + s - u * s + l + s", PINNED[1]),
+}
+
+
+def run_seed(domain: str, index: int) -> int:
+    cohort, i = divmod(index, 16)
+    return 100 + 32 * cohort + 16 * DOMAINS.index(domain) + i
+
+
+def paired_panel(domain: str, index: int) -> dict:
+    fit, test = panels(domain, index)
+    result = {}
+    for key in ("children", "edits"):
+        play = contest(fit, test, run_seed(domain, index), limit_edits=key == "edits")
+        metrics = {}
+        for name, rule in PAIRED_RULES.items():
+            trial = play(rule)
+            history = trial["history"][1:]
+            metrics[name] = dict(
+                score=trial["score"],
+                program=list(trial["program"]),
+                candidates=len(history),
+                edits=sum(r["depth"] for r in history),
+            )
+        result[key] = metrics
+    return result
+
+
+def compare(rows: list[dict]) -> dict:
+    return {
+        name: dict(
+            hits=sum(r[name]["score"] for r in rows),
+            edits=sum(r[name]["edits"] for r in rows),
+            candidates=sum(r[name]["candidates"] for r in rows),
+            **evo.paired([r[name]["score"] for r in rows], [r["greedy"]["score"] for r in rows]),
+        )
+        for name in rows[0]
+    }
+
+
+def paired_trial(folder: Path) -> None:
+    folder.mkdir(exist_ok=True, parents=True)
+    report = {}
+    for domain in DOMAINS:
+        rows = {}
+        for i in PAIRED:
+            rows[i] = paired_panel(domain, i)
+            if (i + 1) % 16 == 0:
+                print("Completed", domain, i + 1, flush=True)
+        (folder / f"{domain}.json").write_text(compact(rows) + "\n")
+        report[domain] = {
+            split: {key: compare([rows[i][key] for i in indices]) for key in ("children", "edits")}
+            for split, indices in (("crossover", PAIRED[:32]), ("replication", PAIRED[32:]))
+        }
+    (folder / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+    for domain, groups in report.items():
+        for split, results in groups.items():
+            for key, scores in results.items():
+                print(domain, split, key, {k: v["hits"] for k, v in scores.items()})
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -314,8 +384,14 @@ def main() -> None:
         help="pinned sensitivity run on fresh panels with 32 total edits",
     )
     mode.add_argument("--refine", action="store_true", help="evolve the pinned search policy")
+    mode.add_argument(
+        "--paired", action="store_true", help="compare both budgets on common panels"
+    )
     args = parser.parse_args()
     folder = ProjectConfig().data_processed_dir / "search_policy"
+    if args.paired:
+        paired_trial(folder / "paired")
+        return
     if args.refine:
         folder = folder / "refine"
         folder.mkdir(parents=True, exist_ok=True)
