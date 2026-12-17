@@ -82,17 +82,37 @@ def blind(draw: Draw, block: int) -> list[str]:
     return codes
 
 
-def propose(draw: Draw, block: int, fresh: list[str], train: Grade, select: Grade) -> dict:
-    archive = {c: train(c) for c in archive_for(block)}
-    history = f"Past codes and scores: {compact(archive)}\n"
+def principle(draw: Draw, block: int, history: str) -> str:
     advice = draw(
         TASK + history + "Infer one short qualitative principle. Omit all codes and numbers.",
         93000 + block,
         None,
     )
-    if not advice.strip() or any(c in advice for c in archive):
+    if not advice.strip() or any(c in advice for c in archive_for(block)):
         raise ValueError("missing principle or copied archive code")
-    codes = {"blind": fresh, "history": [], "principle": [], "update": []}
+    return advice
+
+
+def generic(draw: Draw, block: int) -> tuple[str, list[str]]:
+    advice = principle(draw, block, "")
+    codes = []
+    for _ in range(4):
+        codes.append(proposal(draw, block, codes, f"Principle: {advice}\n"))
+    return advice, codes
+
+
+def propose(
+    draw: Draw,
+    block: int,
+    fresh: list[str],
+    train: Grade,
+    select: Grade,
+    control: tuple[str, list[str]],
+) -> dict:
+    archive = {c: train(c) for c in archive_for(block)}
+    history = f"Past codes and scores: {compact(archive)}\n"
+    advice = principle(draw, block, history)
+    codes = {"blind": fresh, "history": [], "principle": [], "update": [], "generic": control[1]}
     grades = {}
     for step in range(4):
         # The first update candidate is exactly the first history candidate.
@@ -128,7 +148,9 @@ def propose(draw: Draw, block: int, fresh: list[str], train: Grade, select: Grad
             for c in items
         ]
         chosen[arm] = max(rows[arm], key=lambda r: r["select"])["code"]
-    return dict(archive=archive, advice=advice, rows=rows, chosen=chosen)
+    return dict(
+        archive=archive, advice=advice, generic_advice=control[0], rows=rows, chosen=chosen
+    )
 
 
 def recorded_draw(folder: Path, live: bool) -> Draw:
@@ -150,6 +172,7 @@ def fit(root: Path, live: bool) -> dict:
     for b in range(BLOCKS):
         folder = root / f"block{b}"
         fresh = blind(recorded_draw(folder / "blind", live), b)
+        control = generic(recorded_draw(folder / "generic", live), b)
         for d in trial.DOMAINS:
             run = propose(
                 recorded_draw(folder / d, live),
@@ -157,6 +180,7 @@ def fit(root: Path, live: bool) -> dict:
                 fresh,
                 grader(d, b, "train"),
                 grader(d, b, "select"),
+                control,
             )
             (folder / f"{d}.json").write_text(json.dumps(run, indent=2) + "\n")
             frozen[d].append(run["chosen"])
@@ -183,6 +207,8 @@ def paired(left: np.ndarray, right: np.ndarray) -> dict:
 def summarize(scores: dict[str, np.ndarray]) -> dict:
     contrasts = [
         ("principle", "blind"),
+        ("principle", "generic"),
+        ("generic", "blind"),
         ("history", "blind"),
         ("update", "blind"),
         ("update", "history"),
