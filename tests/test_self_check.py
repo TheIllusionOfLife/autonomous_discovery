@@ -186,3 +186,31 @@ def test_named_answers_are_mapped_by_feature_not_output_order(monkeypatch, tmp_p
         return {"rule": "w"}
 
     sc.revise(ask, row, 1, named=True)
+
+
+def test_planted_sign_mistakes_are_balanced_and_intent_is_given(tmp_path, monkeypatch) -> None:
+    from collections import Counter
+
+    errors = Counter()
+    seen = set()
+
+    def revise(ask, row, seed, *, named):
+        assert named
+        want = row["intent"]
+        seen.add(want)
+        draft = sc.inspect_rule(row["rule"], want, hidden=True)
+        assert draft["valid"] and not draft["match"]
+        positions = [
+            i for i, (a, b) in enumerate(zip(want, draft["actual"], strict=True)) if a != b
+        ]
+        assert len(positions) == 1
+        i = positions[0]
+        errors[i, want[i]] += 1
+        actual = "".join(("+" if c == "I" else "-") + v for v, c in zip("uwga", want, strict=True))
+        return {"retry": row["rule"], "tested": actual.removeprefix("+")}
+
+    monkeypatch.setattr(sc, "revise", revise)
+    monkeypatch.setattr(sc, "recorder", lambda *args, **kwargs: None)
+    report = sc.planted(tmp_path, False)
+    assert len(seen) == 16 and len(errors) == 8 and set(errors.values()) == {2}
+    assert report["match"] == {"retry": 0, "tested": 16}
