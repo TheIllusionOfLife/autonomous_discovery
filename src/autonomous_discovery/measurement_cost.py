@@ -111,12 +111,15 @@ class Board:
         """Evaluate one adaptive tree for all secrets, stopping at uniqueness."""
         depths = [0] * self.size
 
+        if policy in ("learned", "tie", "covered") and model is None:
+            raise ValueError("missing model")
+
         def cost(child: int) -> float:
             if policy == "rollout":
                 return self.greedy(child)
             if policy == "two_step":
                 return self.estimate(child, {})
-            if policy == "learned" and model is not None:
+            if policy in ("learned", "tie", "covered") and model is not None:
                 return self.estimate(child, model)
             raise ValueError("unknown policy or missing model")
 
@@ -125,6 +128,20 @@ class Board:
                 depths[state.bit_length() - 1] = depth
                 return
             choices = self.splits(state)
+            if policy in ("tie", "covered"):
+                bounds = [self.estimate(a, {}) + self.estimate(b, {}) for a, b in choices]
+                best = min(bounds)
+                choices = [
+                    pair for pair, bound in zip(choices, bounds, strict=True) if bound == best
+                ]
+                # When any tied option has an unseen child, keep the two-step choice.
+                if policy == "covered" and any(
+                    self.feature(x) not in model
+                    for pair in choices
+                    for x in pair
+                    if x.bit_count() > 1
+                ):
+                    choices = choices[:1]
             pair = (
                 choices[0]
                 if policy == "balance"
@@ -223,8 +240,11 @@ def run(
     sizes: tuple[int, ...] = (1, 8, 64),
     *,
     sparse: bool = False,
+    guarded: bool = False,
 ) -> dict:
-    offset = 10000000 if sparse else 0
+    if guarded and not sparse:
+        raise ValueError("tie controls require sparse tasks")
+    offset = 10000000 * (int(sparse) + int(guarded))
     training, panels = [], []
     for block in range(blocks):
         seeds = [offset + 73000000 + block * 10000 + j for j in range(max(sizes))]
@@ -246,6 +266,11 @@ def run(
                 board = panel(domain, seed, sparse=sparse)
                 depths = {arm: board.depths(arm) for arm in ("balance", "two_step", "rollout")}
                 depths.update({k: board.depths("learned", v) for k, v in models.items()})
+                if guarded:
+                    model = models[f"learned_{max(sizes)}"]
+                    depths["tie"] = board.depths("tie", model)
+                    depths["covered"] = board.depths("covered", model)
+                    depths["shuffled_tie"] = board.depths("tie", models["shuffled"])
                 costs = {k: mean(v) for k, v in depths.items()}
                 costs.update(optimal=board.optimal(), random=board.random_cost())
                 panels.append(
@@ -258,9 +283,19 @@ def run(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sparse", action="store_true", help="run the rare-positive follow-up")
-    sparse = parser.parse_args().sparse
-    report = run(blocks=32, per_domain=16, sparse=True) if sparse else run()
-    filename = "sparse.json" if sparse else "report.json"
+    parser.add_argument(
+        "--guarded", action="store_true", help="new sparse blocks with tie controls"
+    )
+    args = parser.parse_args()
+    if args.guarded:
+        report = run(blocks=32, per_domain=16, sparse=True, guarded=True)
+        filename = "guarded.json"
+    elif args.sparse:
+        report = run(blocks=32, per_domain=16, sparse=True)
+        filename = "sparse.json"
+    else:
+        report = run()
+        filename = "report.json"
     root = ProjectConfig().data_processed_dir / "measurement_cost"
     root.mkdir(parents=True, exist_ok=True)
     (root / filename).write_text(json.dumps(report, indent=2) + "\n")
