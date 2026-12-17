@@ -4,6 +4,7 @@ One-source results average the two individual source policies per target instanc
 A two-source policy uses twelve cases from each source. No best-source oracle.
 """
 
+import argparse
 import json
 import random
 from collections.abc import Callable
@@ -73,9 +74,10 @@ def fit(folder: Path, pooled: bool) -> dict:
 def arms_for(target: str, single: dict, pooled: dict) -> dict[str, list[str]]:
     others = [d for d in trial.DOMAINS if d != target]
     arms = {k: [v] for k, v in trial.CONTROLS.items()}
-    arms["unselected"] = STARTS
-    arms["valid_single"] = [STARTS[0]]
-    arms["valid_pool"] = [VALID_ROUTE_POOL if target == "route" else STARTS[0]]
+    if "inherit" in pooled[target]:
+        arms["unselected"] = STARTS
+        arms["valid_single"] = [STARTS[0]]
+        arms["valid_pool"] = [VALID_ROUTE_POOL if target == "route" else STARTS[0]]
     for k in pooled[target]:
         arms[f"single_{k}"] = [single[d][k] for d in others]
         arms[f"pool_{k}"] = [pooled[target][k]]
@@ -97,13 +99,15 @@ def paired(left: list[float], right: list[float]) -> dict:
     )
 
 
-def confirm(folder: Path, target: str, arms: dict[str, list[str]]) -> dict:
+def confirm(
+    folder: Path, target: str, arms: dict[str, list[str]], *, extended: bool = False
+) -> dict:
     codes = sorted({c for rules in arms.values() for c in rules})
     reductions = {k: [] for k in arms}
     data = []
-    for seed in trial.seeds("confirm"):
+    for seed in trial.seeds("extended" if extended else "confirm"):
         task = trial.problem(target, seed, 16)
-        outcomes = {c: trial.solve(task, c) for c in codes}
+        outcomes = {c: trial.solve(task, c, extended=extended) for c in codes}
         if target == "compression":
             raw, pairs = trial.corpus(seed, 16)
             for row in outcomes.values():
@@ -114,16 +118,19 @@ def confirm(folder: Path, target: str, arms: dict[str, list[str]]) -> dict:
             reductions[k].append(mean(trial.reduction(outcomes[c]) for c in rules))
         data.append(dict(seed=seed, outcomes=outcomes))
     (folder / f"confirm_{target}.json").write_text(compact(data) + "\n")
+    final, base = ("memory", "fresh") if extended else ("inherit", "restart")
     comparisons = [
-        ("pool_inherit", "single_inherit"),
-        ("pool_inherit", "pool_restart"),
-        ("single_inherit", "single_restart"),
-        ("pool_inherit", "balanced"),
-        ("single_inherit", "balanced"),
-        ("valid_pool", "valid_single"),
-        ("valid_single", "balanced"),
+        (f"pool_{final}", f"single_{final}"),
+        (f"pool_{final}", f"pool_{base}"),
+        (f"single_{final}", f"single_{base}"),
+        (f"pool_{final}", "balanced"),
+        (f"single_{final}", "balanced"),
     ]
-    comparisons.extend((f"{d}_inherit", "balanced") for d in trial.DOMAINS if d != target)
+    if not extended:
+        comparisons.extend([("valid_pool", "valid_single"), ("valid_single", "balanced")])
+    for d in trial.DOMAINS:
+        if d != target:
+            comparisons.extend([(f"{d}_{final}", "balanced"), (f"{d}_{final}", f"{d}_{base}")])
     return dict(
         reduction={k: mean(vals) for k, vals in reductions.items()},
         paired={
@@ -134,17 +141,28 @@ def confirm(folder: Path, target: str, arms: dict[str, list[str]]) -> dict:
 
 
 def main() -> None:
-    folder = ProjectConfig().data_processed_dir / "cross_domain" / "refine"
-    folder.mkdir(exist_ok=True, parents=True)
-    single = fit(folder, False)
-    pooled = fit(folder, True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--extended", action="store_true", help="test the new grammar on reserved cases"
+    )
+    args = parser.parse_args()
+    root = ProjectConfig().data_processed_dir / "cross_domain"
+    if args.extended:
+        folder = root / "extended"
+        single = json.loads((folder / "rules.json").read_text())
+        pooled = json.loads((folder / "pool" / "rules.json").read_text())
+    else:
+        folder = root / "refine"
+        folder.mkdir(exist_ok=True, parents=True)
+        single = fit(folder, False)
+        pooled = fit(folder, True)
     frozen = {d: arms_for(d, single, pooled) for d in trial.DOMAINS}
     (folder / "frozen.json").write_text(json.dumps(frozen, indent=2) + "\n")
     print("Frozen", single, pooled, flush=True)
     report = {}
     for target, arms in frozen.items():
-        report[target] = confirm(folder, target, arms)
-        print(target, report[target]["paired"]["pool_inherit_vs_single_inherit"], flush=True)
+        report[target] = confirm(folder, target, arms, extended=args.extended)
+        print(target, next(iter(report[target]["paired"].values())), flush=True)
     (folder / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
