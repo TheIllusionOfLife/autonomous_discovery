@@ -39,3 +39,30 @@ def test_uncertainty_resamples_the_same_instances_for_both_arms() -> None:
     assert report["wins"] == 3 and report["losses"] == 0
     assert report["delta_pp"] == 10
     assert report["interval_pp"] == [10, 10]
+
+
+def test_extended_evaluation_excludes_the_target_for_both_arms() -> None:
+    rules = {d: {"fresh": d + "_fresh", "memory": d + "_memory"} for d in ref.trial.DOMAINS}
+    pooled = {d: {"fresh": "a", "memory": "w"} for d in ref.trial.DOMAINS}
+    arms = ref.arms_for("schedule", rules, pooled)
+    assert arms["single_memory"] == ["route_memory", "compression_memory"]
+    assert arms["pool_memory"] == ["w"]
+    assert all(not s.startswith("schedule") for v in arms.values() for s in v)
+
+
+def test_extended_confirmation_uses_unseen_seeds_and_wider_grammar(tmp_path, monkeypatch) -> None:
+    def fresh_cases(split):
+        assert split == "extended"
+        return [6000, 6001]
+
+    monkeypatch.setattr(ref.trial, "seeds", fresh_cases)
+    arms = ref.arms_for(
+        "route",
+        {d: {"fresh": "-u", "memory": "g//(s+1)"} for d in ref.trial.DOMAINS},
+        {"route": {"fresh": "a", "memory": "g//(w+1)"}},
+    )
+    result = ref.confirm(tmp_path, "route", arms, extended=True)
+    assert "pool_memory_vs_single_memory" in result["paired"]
+    assert "pool_memory_vs_pool_fresh" in result["paired"]
+    assert "single_memory_vs_single_fresh" in result["paired"]
+    assert "valid_pool" not in result["reduction"]
