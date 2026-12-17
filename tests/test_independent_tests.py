@@ -48,8 +48,8 @@ def test_generation_order_isolation_and_equal_budgets() -> None:
     assert seen[6][1] == seen[7][1]
     assert sum("Draft:" in p for p, s, f in seen) == 2
     assert sum("Earlier implementation:" in p for p, s, f in seen) == 1
-    assert all("1 0 0 0 = 1" not in p for p, s, f in seen[:-1])
-    assert "1 0 0 0 = 1" in seen[-1][0]
-    assert "-u-w-g-a" in seen[-1][0]
-    assert "observed" in seen[-1][0]
+    assert all("1 0 0 0 = 1" not in p for p, s, f in seen[:6])
+    (adaptive,) = [p for p, s, f in seen[6:] if "observed" in p]
+    assert "1 0 0 0 = 1" in adaptive and "-u-w-g-a" in adaptive
+    assert sum(p == seen[4][0] for p, s, f in seen[6:]) == 1
     assert all("Draft:" not in p and "Earlier implementation:" not in p for p, s, f in seen[4:])
