@@ -39,3 +39,15 @@ def test_curve_averages_all_subsets_and_honors_missing_measurements() -> None:
     assert transfer.run(records)["mean"] == dict.fromkeys(("1", "2", "4", "8"), 0)
     with pytest.raises(ValueError):
         transfer.run(records[:-1])
+
+
+def test_random_measurement_baseline_matches_complete_small_enumeration() -> None:
+    from itertools import product
+    from statistics import mean
+
+    points = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1), (1, 1, 1, 1))
+    expected = mean(
+        transfer.identifies(r, s) for r in transfer.RULES for s in product(points, repeat=4)
+    )
+    assert transfer.uniform_rate(points) == expected
+    assert transfer.uniform_rate(points[:4]) == 24 / 256
